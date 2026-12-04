@@ -54,7 +54,7 @@ const LatencyTab: React.FC<LatencyTabProps> = ({ t }) => {
       .join(" ");
 
   const xGridNs = [250, 500, 1000, 2000, 5000, 10000, 25000, 50000, 100000, 250000];
-  const yGridPct = [0, 25, 50, 75, 90, 99, 100];
+  const yGridPct = [0, 25, 50, 75, 90, 100];
 
   const profileColor = (id: ArchitectureLatencyProfile["profileId"]): string => {
     if (id === "FPGA_HARDWARE") return "#06B6D4";
@@ -199,8 +199,7 @@ const LatencyTab: React.FC<LatencyTabProps> = ({ t }) => {
                     y1={y}
                     x2={w - padR}
                     y2={y}
-                    stroke={pct === 99 ? "rgba(245,158,11,0.35)" : "rgba(148,163,184,0.12)"}
-                    strokeDasharray={pct === 99 ? "3 3" : undefined}
+                    stroke="rgba(148,163,184,0.12)"
                   />
                   <text x={padL - 8} y={y + 3} textAnchor="end" fill="#64748B" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
                     P{pct}
@@ -208,6 +207,17 @@ const LatencyTab: React.FC<LatencyTabProps> = ({ t }) => {
                 </g>
               );
             })}
+            <line
+              x1={padL}
+              y1={toY(99)}
+              x2={w - padR}
+              y2={toY(99)}
+              stroke="rgba(245,158,11,0.55)"
+              strokeDasharray="4 3"
+            />
+            <text x={w - padR - 4} y={toY(99) + 12} textAnchor="end" fill="#F59E0B" fontSize="9" fontFamily="JetBrains Mono, monospace">
+              P99 SLA
+            </text>
             {xGridNs
               .filter((ns) => Math.log10(ns) <= maxLog)
               .map((ns) => {
