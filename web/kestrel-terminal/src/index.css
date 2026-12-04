@@ -14,6 +14,7 @@
   --text-muted: #94a3b8;
   --font-sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ease-studio: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 *,
@@ -32,6 +33,7 @@ body {
   -webkit-font-smoothing: antialiased;
   max-width: 100%;
   overflow-x: hidden;
+  overscroll-behavior: contain;
 }
 
 body {
@@ -1049,5 +1051,193 @@ body {
   }
   .brand-title-row h1 {
     font-size: 0.98rem;
+  }
+}
+
+/* Wave 9 VIP Pro Ultra Smoothness, Live FPS Telemetry Pill & Shortcut Legend */
+.ticker-btn,
+.lang-btn,
+.tab-btn,
+.cam-btn,
+.seg-btn,
+.btn-ghost,
+.btn-submit,
+.btn-primary,
+.btn-danger,
+.btn-emerald,
+.profile-card,
+.shortcut-trigger-btn,
+.shortcut-close-btn {
+  transition:
+    background-color 180ms var(--ease-studio),
+    border-color 180ms var(--ease-studio),
+    color 180ms var(--ease-studio),
+    transform 180ms var(--ease-studio),
+    box-shadow 180ms var(--ease-studio);
+}
+
+.canyon-stage-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.stage-fps-pill {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(5, 8, 13, 0.84);
+  border: 1px solid rgba(6, 182, 212, 0.45);
+  color: var(--cyan);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.stage-fps-pill[data-state="paused"] {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: var(--amber);
+}
+
+.book-lower-grid > .panel,
+.right-stack > .panel,
+.app-footer {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+.table-scroll,
+.tape-scroll,
+.hex-dump {
+  overscroll-behavior: contain;
+}
+
+.shortcut-trigger-btn {
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.shortcut-trigger-btn:hover,
+.shortcut-trigger-btn.active {
+  border-color: var(--cyan);
+  color: var(--cyan);
+  background: rgba(6, 182, 212, 0.14);
+}
+
+.shortcut-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(6, 182, 212, 0.35);
+  background: rgba(5, 8, 13, 0.9);
+  color: var(--cyan);
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.shortcut-legend-popover {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  width: min(320px, calc(100vw - 24px));
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(11, 17, 27, 0.92);
+  border: 1px solid rgba(6, 182, 212, 0.45);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.shortcut-legend-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  color: var(--cyan);
+}
+
+.shortcut-close-btn {
+  appearance: none;
+  cursor: pointer;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+
+.shortcut-close-btn:hover {
+  border-color: var(--cyan);
+  color: var(--text-primary);
+}
+
+.shortcut-legend-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.shortcut-legend-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+@media print {
+  .book-lower-grid > .panel,
+  .right-stack > .panel,
+  .app-footer {
+    content-visibility: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

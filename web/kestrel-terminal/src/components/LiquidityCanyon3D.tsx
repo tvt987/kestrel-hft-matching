@@ -1,6 +1,12 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import type { PriceLevelSummary } from "../engine/matchingEngine";
+import {
+  clampFrameDelta,
+  createFpsWindow,
+  recordFpsFrame,
+  shouldRunRenderLoop,
+} from "../utils/studioMotion";
 
 export type CameraPreset = "CANYON" | "PIPELINE" | "TOP";
 
@@ -10,6 +16,10 @@ interface LiquidityCanyon3DProps {
   tradeCount: number;
   luldHalted: boolean;
   cameraPreset: CameraPreset;
+  paused?: boolean;
+  resetSignal?: number;
+  pausedLabel?: string;
+  reducedLabel?: string;
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; look: [number, number, number] }> = {
@@ -76,8 +86,13 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   tradeCount,
   luldHalted,
   cameraPreset,
+  paused = false,
+  resetSignal = 0,
+  pausedLabel = "PAUSED | 0 GPU",
+  reducedLabel = "REDUCED | 0 GPU",
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const fpsPillRef = useRef<HTMLSpanElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
 
   const dataRef = useRef({ bids, asks, luldHalted });
@@ -85,6 +100,12 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
 
   const targetCamRef = useRef(CAMERA_PRESETS[cameraPreset]);
   targetCamRef.current = CAMERA_PRESETS[cameraPreset];
+
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+
+  const labelsRef = useRef({ paused: pausedLabel, reduced: reducedLabel });
+  labelsRef.current = { paused: pausedLabel, reduced: reducedLabel };
 
   const sparkPulseRef = useRef(0);
   const prevTradeRef = useRef(tradeCount);
@@ -94,10 +115,28 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   }
 
   const rebuildBookRef = useRef<(() => void) | null>(null);
+  const syncLoopRef = useRef<(() => void) | null>(null);
+  const renderOnceRef = useRef<(() => void) | null>(null);
+  const resetOrbitRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     rebuildBookRef.current?.();
+    renderOnceRef.current?.();
   }, [bids, asks, luldHalted]);
+
+  useEffect(() => {
+    renderOnceRef.current?.();
+  }, [cameraPreset]);
+
+  useEffect(() => {
+    if (resetSignal > 0) {
+      resetOrbitRef.current?.();
+    }
+  }, [resetSignal]);
+
+  useEffect(() => {
+    syncLoopRef.current?.();
+  }, [paused, pausedLabel, reducedLabel]);
 
   useEffect(() => {
     const container = hostRef.current;
@@ -304,6 +343,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       pitchOffset = Math.max(-2.5, Math.min(3.5, pitchOffset + (e.clientY - lastY) * 0.02));
       lastX = e.clientX;
       lastY = e.clientY;
+      if (rafId === null) renderFrame(0, false);
     };
     const onPointerUp = () => {
       dragging = false;
@@ -320,43 +360,64 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
+        if (rafId === null) renderFrame(0, false);
       }
     });
     resizeObserver.observe(container);
 
-    let rafId = 0;
-    let t = 0;
+    // Wave 9 P0 Fix: real clamped dt (60Hz/120Hz invariant), visibilitychange + IntersectionObserver + reduced-motion
+    const reducedMotionQuery =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
+    let prefersReducedMotion = reducedMotionQuery?.matches ?? false;
+    let isDocHidden = typeof document !== "undefined" ? document.hidden : false;
+    let isInViewport = true;
+    let rafId: number | null = null;
+    let lastFrameTs: number | null = null;
+    let simTime = 0;
+    const fpsWindow = createFpsWindow(performance.now());
     const desiredPos = new THREE.Vector3();
     const lookTarget = new THREE.Vector3();
 
-    const animate = () => {
-      rafId = requestAnimationFrame(animate);
-      t += 0.016;
-      sparkPulseRef.current = Math.max(0, sparkPulseRef.current - 0.018);
+    const setFpsPillState = (text: string, state: "live" | "paused") => {
+      const el = fpsPillRef.current;
+      if (!el) return;
+      el.textContent = text;
+      el.dataset.state = state;
+    };
 
-      // Animate camera smoothly toward preset + user orbit
+    const renderFrame = (dt: number, advanceAnim: boolean) => {
+      if (advanceAnim) {
+        simTime += dt;
+        sparkPulseRef.current = Math.max(0, sparkPulseRef.current - dt * 1.12);
+      }
+
+      // Animate camera smoothly toward preset + user orbit (frame-rate-independent exponential damping)
       const preset = targetCamRef.current;
       const baseR = Math.hypot(preset.pos[0], preset.pos[2]);
-      const baseAngle = Math.atan2(preset.pos[0], preset.pos[2]) + yawOffset + Math.sin(t * 0.25) * 0.04;
+      const sway = prefersReducedMotion ? 0 : Math.sin(simTime * 0.25) * 0.04;
+      const baseAngle = Math.atan2(preset.pos[0], preset.pos[2]) + yawOffset + sway;
       desiredPos.set(
         Math.sin(baseAngle) * baseR,
         Math.max(2.2, preset.pos[1] + pitchOffset),
         Math.cos(baseAngle) * baseR
       );
-      camera.position.lerp(desiredPos, 0.08);
+      const camAlpha = advanceAnim ? 1 - Math.exp(-5.2 * dt) : 1;
+      camera.position.lerp(desiredPos, camAlpha);
       lookTarget.set(...preset.look);
       camera.lookAt(lookTarget);
 
       // Pulse LMAX Disruptor ring
-      const ringScale = 1.0 + Math.sin(t * 3.0) * 0.05 + sparkPulseRef.current * 0.28;
+      const ringScale = 1.0 + Math.sin(simTime * 3.0) * 0.05 + sparkPulseRef.current * 0.28;
       disruptorRing.scale.set(ringScale, ringScale, 1);
-      disruptorRing.rotation.z = t * 0.8;
+      disruptorRing.rotation.z = simTime * 0.8;
 
       // Update fill sparks arcing across central matching canyon
       const posAttr = sparkGeo.getAttribute("position") as THREE.BufferAttribute;
       const pulseBoost = 1.0 + sparkPulseRef.current * 2.2;
       for (let i = 0; i < sparkCount; i++) {
-        const phase = (t * 0.55 * pulseBoost + sparkSeeds[i]) % 1.0;
+        const phase = (simTime * 0.55 * pulseBoost + sparkSeeds[i]) % 1.0;
         const lane = ((i % 7) - 3) * 0.72;
         if (i % 2 === 0) {
           // Pipeline ingress streaming into central matching ring
@@ -377,15 +438,121 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       renderer.render(scene, camera);
     };
 
-    animate();
+    const animate = (now: number) => {
+      if (
+        !shouldRunRenderLoop({
+          hidden: isDocHidden,
+          inViewport: isInViewport,
+          userPaused: pausedRef.current,
+          reducedMotion: prefersReducedMotion,
+        })
+      ) {
+        rafId = null;
+        lastFrameTs = null;
+        return;
+      }
+      rafId = requestAnimationFrame(animate);
+      const dt = lastFrameTs === null ? 0 : Math.min(clampFrameDelta(now, lastFrameTs, 0.05), 0.05);
+      lastFrameTs = now;
+
+      renderFrame(dt, true);
+
+      const fpsText = recordFpsFrame(fpsWindow, now, 500);
+      if (fpsText) {
+        setFpsPillState(fpsText, "live");
+      }
+    };
+
+    const syncLoop = () => {
+      const active = shouldRunRenderLoop({
+        hidden: isDocHidden,
+        inViewport: isInViewport,
+        userPaused: pausedRef.current,
+        reducedMotion: prefersReducedMotion,
+      });
+      if (active) {
+        if (rafId === null) {
+          lastFrameTs = null;
+          fpsWindow.frames = 0;
+          fpsWindow.windowStartMs = performance.now();
+          setFpsPillState(`${fpsWindow.lastFps} FPS | ${fpsWindow.lastFrameMs.toFixed(1)} ms`, "live");
+          rafId = requestAnimationFrame(animate);
+        }
+      } else {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        lastFrameTs = null;
+        setFpsPillState(prefersReducedMotion ? labelsRef.current.reduced : labelsRef.current.paused, "paused");
+        if (!isDocHidden && isInViewport) {
+          renderFrame(0, false);
+        }
+      }
+    };
+
+    syncLoopRef.current = syncLoop;
+    renderOnceRef.current = () => {
+      if (rafId === null && !isDocHidden && isInViewport) {
+        renderFrame(0, false);
+      }
+    };
+    resetOrbitRef.current = () => {
+      yawOffset = 0;
+      pitchOffset = 0;
+      if (rafId === null && !isDocHidden && isInViewport) {
+        renderFrame(0, false);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      isDocHidden = document.hidden;
+      syncLoop();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[entries.length - 1];
+          if (!entry) return;
+          isInViewport = entry.isIntersecting;
+          syncLoop();
+        },
+        { threshold: 0.05 }
+      );
+      intersectionObserver.observe(container);
+    }
+
+    const onReducedMotionChange = (ev: MediaQueryListEvent) => {
+      prefersReducedMotion = ev.matches;
+      syncLoop();
+    };
+    reducedMotionQuery?.addEventListener("change", onReducedMotionChange);
+
+    renderFrame(0, false);
+    syncLoop();
 
     return () => {
-      cancelAnimationFrame(rafId);
+      syncLoopRef.current = null;
+      renderOnceRef.current = null;
+      resetOrbitRef.current = null;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      intersectionObserver?.disconnect();
+      reducedMotionQuery?.removeEventListener("change", onReducedMotionChange);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       clearBookGroup();
+      grid.geometry.dispose();
+      if (Array.isArray(grid.material)) {
+        grid.material.forEach((m) => m.dispose());
+      } else {
+        grid.material.dispose();
+      }
       ringGeo.dispose();
       ringMat.dispose();
       beamGeo.dispose();
@@ -406,7 +573,20 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
     return <FallbackCanyonSvg bids={bids} asks={asks} luldHalted={luldHalted} />;
   }
 
-  return <div ref={hostRef} className="canyon-canvas-host" aria-label="Interactive 3D L3 Orderbook Liquidity Canyon" />;
+  return (
+    <div className="canyon-stage-wrap">
+      <div ref={hostRef} className="canyon-canvas-host" aria-label="Interactive 3D L3 Orderbook Liquidity Canyon" />
+      <span
+        ref={fpsPillRef}
+        className="stage-fps-pill mono"
+        data-testid="stage-fps-pill"
+        data-state="live"
+        aria-live="off"
+      >
+        60 FPS | 16.7 ms
+      </span>
+    </div>
+  );
 };
 
 export default LiquidityCanyon3D;

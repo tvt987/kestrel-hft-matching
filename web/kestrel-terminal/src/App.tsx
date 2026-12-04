@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useMemo, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { DepthChartSvg } from "./components/DepthChartSvg";
 import type { CameraPreset } from "./components/LiquidityCanyon3D";
 import {
@@ -11,6 +11,7 @@ import {
   type StpMode,
 } from "./engine/matchingEngine";
 import { TRANSLATIONS, type Locale } from "./i18n/translations";
+import { resolveStudioShortcut } from "./utils/studioMotion";
 
 const LiquidityCanyon3D = lazy(() => import("./components/LiquidityCanyon3D"));
 const LatencyTab = lazy(() => import("./components/LatencyTab"));
@@ -18,6 +19,7 @@ const StressLuldTab = lazy(() => import("./components/StressLuldTab"));
 const ProtocolAuditTab = lazy(() => import("./components/ProtocolAuditTab"));
 
 type ActiveTab = "book" | "latency" | "stress" | "protocol";
+const WORKBENCH_TABS: ActiveTab[] = ["book", "latency", "stress", "protocol"];
 
 function createSeededEngine(symbol: string): L3OrderBookEngine {
   const eng = new L3OrderBookEngine(symbol, {
@@ -45,6 +47,35 @@ export const App: React.FC = () => {
   const [symbol, setSymbol] = useState("NVDA-X");
   const [activeTab, setActiveTab] = useState<ActiveTab>("book");
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("CANYON");
+  const [simPaused, setSimPaused] = useState(false);
+  const [cameraResetSeq, setCameraResetSeq] = useState(0);
+  const [showShortcuts, setShowShortcuts] = useState(false);
+
+  // Wave 9 VIP Pro Studio Keyboard Shortcuts (1-4 tabs, Space play/pause, R reset camera, L EN/VI, ? legend)
+  useEffect(() => {
+    const onKeyDown = (ev: KeyboardEvent) => {
+      const action = resolveStudioShortcut(ev, WORKBENCH_TABS.length);
+      if (!action) return;
+      if (action.type === "tab") {
+        setActiveTab(WORKBENCH_TABS[action.index]);
+      } else if (action.type === "togglePlay") {
+        ev.preventDefault();
+        setSimPaused((prev) => !prev);
+      } else if (action.type === "resetCamera") {
+        setCameraPreset("CANYON");
+        setCameraResetSeq((n) => n + 1);
+      } else if (action.type === "toggleLocale") {
+        setLocale((prev) => (prev === "en" ? "vi" : "en"));
+      } else if (action.type === "toggleHelp") {
+        ev.preventDefault();
+        setShowShortcuts((prev) => !prev);
+      } else if (action.type === "closeHelp") {
+        setShowShortcuts(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const engineRef = useRef<L3OrderBookEngine>(createSeededEngine("NVDA-X"));
   const orderCounterRef = useRef(1);
@@ -215,6 +246,18 @@ export const App: React.FC = () => {
             ))}
           </div>
 
+          <button
+            type="button"
+            className={`shortcut-trigger-btn mono ${showShortcuts ? "active" : ""}`}
+            aria-expanded={showShortcuts}
+            aria-label={t.shortcuts.title}
+            onClick={() => setShowShortcuts((v) => !v)}
+            title="?"
+          >
+            <span className="shortcut-kbd">?</span>
+            <span>{t.shortcuts.btnLabel}</span>
+          </button>
+
           <div className="lang-toggle" role="group" aria-label="Language toggle">
             <button
               type="button"
@@ -316,6 +359,26 @@ export const App: React.FC = () => {
                       {cam === "CANYON" ? t.tab01.camCanyon : cam === "PIPELINE" ? t.tab01.camPipeline : t.tab01.camTop}
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    className={`cam-btn mono ${simPaused ? "active" : ""}`}
+                    aria-pressed={simPaused}
+                    onClick={() => setSimPaused((v) => !v)}
+                    title="Space"
+                  >
+                    {simPaused ? t.tab01.btnPlay : t.tab01.btnPause}
+                  </button>
+                  <button
+                    type="button"
+                    className="cam-btn mono"
+                    onClick={() => {
+                      setCameraPreset("CANYON");
+                      setCameraResetSeq((n) => n + 1);
+                    }}
+                    title="R"
+                  >
+                    {t.tab01.btnResetCam}
+                  </button>
                   {snapshot.luld.state === "HALTED" && (
                     <button type="button" className="btn-emerald" onClick={() => dispatchCommand({ orderId: "SYS", action: "RESUME" })}>
                       {t.tab01.resumeHalt}
@@ -330,6 +393,10 @@ export const App: React.FC = () => {
                   tradeCount={snapshot.trades.length}
                   luldHalted={snapshot.luld.state === "HALTED"}
                   cameraPreset={cameraPreset}
+                  paused={simPaused}
+                  resetSignal={cameraResetSeq}
+                  pausedLabel={t.tab01.pausedGpu}
+                  reducedLabel={t.tab01.reducedGpu}
                 />
               </Suspense>
             </div>
@@ -678,6 +745,49 @@ export const App: React.FC = () => {
         <span>{t.footer.stack}</span>
         <span className="muted">{t.footer.privacy}</span>
       </footer>
+
+      {showShortcuts && (
+        <aside
+          className="shortcut-legend-popover"
+          role="dialog"
+          aria-label={t.shortcuts.title}
+          data-testid="shortcut-legend"
+        >
+          <div className="shortcut-legend-head">
+            <span className="mono">{t.shortcuts.title}</span>
+            <button
+              type="button"
+              className="shortcut-close-btn mono"
+              onClick={() => setShowShortcuts(false)}
+              aria-label={t.shortcuts.close}
+            >
+              ESC
+            </button>
+          </div>
+          <ul className="shortcut-legend-list">
+            <li>
+              <kbd className="shortcut-kbd">1-4</kbd>
+              <span>{t.shortcuts.tabs}</span>
+            </li>
+            <li>
+              <kbd className="shortcut-kbd">Space</kbd>
+              <span>{t.shortcuts.playPause}</span>
+            </li>
+            <li>
+              <kbd className="shortcut-kbd">R</kbd>
+              <span>{t.shortcuts.resetCam}</span>
+            </li>
+            <li>
+              <kbd className="shortcut-kbd">L</kbd>
+              <span>{t.shortcuts.locale}</span>
+            </li>
+            <li>
+              <kbd className="shortcut-kbd">?</kbd>
+              <span>{t.shortcuts.legend}</span>
+            </li>
+          </ul>
+        </aside>
+      )}
     </div>
   );
 };

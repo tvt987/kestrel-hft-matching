@@ -25,6 +25,11 @@ export interface TranslationBundle {
     camCanyon: string;
     camPipeline: string;
     camTop: string;
+    btnPause: string;
+    btnPlay: string;
+    btnResetCam: string;
+    pausedGpu: string;
+    reducedGpu: string;
     ticketTitle: string;
     side: string;
     orderType: string;
@@ -124,6 +129,16 @@ export interface TranslationBundle {
     colRaw: string;
     colDecoded: string;
   };
+  shortcuts: {
+    btnLabel: string;
+    title: string;
+    tabs: string;
+    playPause: string;
+    resetCam: string;
+    locale: string;
+    legend: string;
+    close: string;
+  };
   footer: {
     stack: string;
     privacy: string;
@@ -156,6 +171,11 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       camCanyon: "CANYON",
       camPipeline: "PIPELINE",
       camTop: "TOP",
+      btnPause: "PAUSE",
+      btnPlay: "PLAY",
+      btnResetCam: "RESET",
+      pausedGpu: "PAUSED | 0 GPU",
+      reducedGpu: "REDUCED | 0 GPU",
       ticketTitle: "ORDER ENTRY TICKET",
       side: "SIDE",
       orderType: "ORDER TYPE",
@@ -255,6 +275,16 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       colRaw: "RAW",
       colDecoded: "DECODED VALUE",
     },
+    shortcuts: {
+      btnLabel: "KEYS",
+      title: "TERMINAL KEYBOARD SHORTCUTS",
+      tabs: "Switch terminal workbenches",
+      playPause: "Play / Pause 3D canyon loop",
+      resetCam: "Reset 3D camera smoothly",
+      locale: "Toggle EN / VI language",
+      legend: "Toggle shortcut legend",
+      close: "Close legend",
+    },
     footer: {
       stack: "KESTREL HFT v3.0 // .NET 10 Lock-Free Kernel + React 18 Three.js Terminal + Deterministic SHA-256 Parity",
       privacy: "100% Client-Side Deterministic Twin // Strict OWASP CSP // Zero Server Dependency",
@@ -285,6 +315,11 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       camCanyon: "HẺM NÚI",
       camPipeline: "ĐƯỜNG ỐNG",
       camTop: "NHÌN ĐỈNH",
+      btnPause: "TẠM DỪNG",
+      btnPlay: "CHẠY",
+      btnResetCam: "ĐẶT LẠI",
+      pausedGpu: "TẠM DỪNG | 0 GPU",
+      reducedGpu: "GIẢM CHUYỂN ĐỘNG | 0 GPU",
       ticketTitle: "PHIẾU ĐẶT LỆNH",
       side: "CHIỀU",
       orderType: "LOẠI LỆNH",
@@ -383,6 +418,16 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       colField: "TÊN TRƯỜNG",
       colRaw: "GIÁ TRỊ GỐC",
       colDecoded: "GIÁ TRỊ GIẢI MÃ",
+    },
+    shortcuts: {
+      btnLabel: "PHÍM TẮT",
+      title: "PHÍM TẮT STUDIO KESTREL",
+      tabs: "Chuyển đổi 4 tab giao dịch",
+      playPause: "Tạm dừng / tiếp tục hẻm núi 3D",
+      resetCam: "Đặt lại góc camera 3D mượt",
+      locale: "Chuyển đổi ngôn ngữ EN / VI",
+      legend: "Bật / tắt bảng phím tắt",
+      close: "Đóng bảng phím tắt",
     },
     footer: {
       stack: "KESTREL HFT v3.0 // Lõi .NET 10 Không Khóa + Giao Diện React 18 Three.js + Đồng Bộ SHA-256",
