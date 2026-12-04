@@ -1,0 +1,335 @@
+openapi: 3.1.0
+info:
+  title: Kestrel HFT Matching Kernel API
+  version: "3.0.0"
+  summary: Ultra-Low-Latency Lock-Free L3 Order Matching Engine & FPGA Tick-to-Trade Studio
+  description: |
+    Deterministic .NET 10 Price-Time Priority L3 Limit Order Book supporting Limit, IOC, FOK,
+    Post-Only, Iceberg, Cancel/Replace, Self-Trade Prevention (CancelResting / CancelAggressing),
+    SEC LULD Circuit-Breaker halt bands, SHA-256 trade-tape digests, LMAX Disruptor nanosecond
+    Tick-to-Trade profiling, and FIX 4.4 / NASDAQ ITCH 5.0 wire codecs.
+servers:
+  - url: http://localhost:8080
+    description: Local Matching Kernel (.NET 10)
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Kernel health and capability probe
+      responses:
+        "200":
+          description: Matching kernel is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, version, runtime]
+                properties:
+                  status:
+                    type: string
+                    example: healthy
+                  service:
+                    type: string
+                    example: kestrel-hft-matching-kernel
+                  version:
+                    type: string
+                    example: "3.0.0"
+                  runtime:
+                    type: string
+                    example: ".NET 10"
+                  disruptorRingSlots:
+                    type: integer
+                    example: 65536
+                  protocols:
+                    type: array
+                    items:
+                      type: string
+                  capabilities:
+                    type: array
+                    items:
+                      type: string
+  /api/v1/book/match:
+    post:
+      operationId: matchOrderBatch
+      summary: Execute an order batch against the L3 Price-Time Priority order book
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MatchRequest"
+      responses:
+        "200":
+          description: Deterministic L3 book snapshot, fills, events, and SHA-256 trade-tape digest
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MatchResponse"
+        "400":
+          description: Validation error
+  /api/v1/book/stress-burst:
+    post:
+      operationId: executeStressBurst
+      summary: Execute a deterministic Xorshift32 10K order stress burst with optional Flash-Crash LULD test
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StressBurstRequest"
+      responses:
+        "200":
+          description: Stress burst throughput, LULD status, price trajectory, and SHA-256 tape digest
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StressBurstResponse"
+        "400":
+          description: Out-of-range OrderCount
+  /api/v1/latency/tick-to-trade:
+    post:
+      operationId: analyzeTickToTradeLatency
+      summary: Compute nanosecond stage waterfall and 21-point CDF for Kernel TCP vs Solarflare Bypass vs FPGA
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TickToTradeRequest"
+      responses:
+        "200":
+          description: Three architecture latency profiles, LMAX Disruptor telemetry, and CDF curve
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TickToTradeResponse"
+        "400":
+          description: Out-of-range LoadFactor
+  /api/v1/fix/parse:
+    post:
+      operationId: parseProtocolWireFrame
+      summary: Parse, validate, and normalize FIX 4.4 or NASDAQ TotalView-ITCH 5.0 frames
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProtocolParseRequest"
+      responses:
+        "200":
+          description: Structured protocol fields, validation flags, hex dump, and derived order command
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProtocolParseResponse"
+        "400":
+          description: Missing wire payload
+components:
+  schemas:
+    OrderCommand:
+      type: object
+      required: [orderId]
+      properties:
+        orderId:
+          type: string
+          example: ORD-01
+        action:
+          type: string
+          enum: [NEW, CANCEL, REPLACE, RESUME]
+          default: NEW
+        side:
+          type: string
+          enum: [BUY, SELL]
+          default: BUY
+        type:
+          type: string
+          enum: [LIMIT, IOC, FOK, POST_ONLY, ICEBERG]
+          default: LIMIT
+        priceTicks:
+          type: integer
+          format: int64
+          description: Price in integer cents (18502 = $185.02)
+          example: 18502
+        quantity:
+          type: integer
+          format: int64
+          example: 250
+        displayQty:
+          type: integer
+          format: int64
+          example: 100
+        traderId:
+          type: string
+          example: TRD-ALPHA
+        stpMode:
+          type: string
+          enum: [NONE, CANCEL_RESTING, CANCEL_AGGRESSING]
+          default: NONE
+        timestampNs:
+          type: integer
+          format: int64
+          default: 0
+    LuldConfig:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          default: true
+        referencePriceTicks:
+          type: integer
+          format: int64
+          default: 18500
+        bandBps:
+          type: integer
+          default: 500
+        haltThresholdMs:
+          type: integer
+          format: int64
+          default: 15000
+        breachesToHalt:
+          type: integer
+          default: 3
+    MatchRequest:
+      type: object
+      required: [symbol]
+      properties:
+        symbol:
+          type: string
+          example: NVDA-X
+        luld:
+          $ref: "#/components/schemas/LuldConfig"
+        initialOrders:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderCommand"
+        orders:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderCommand"
+    MatchResponse:
+      type: object
+      required: [symbol, engineVersion, tradeTapeSha256]
+      properties:
+        symbol:
+          type: string
+        engineVersion:
+          type: string
+        tradeTapeSha256:
+          type: string
+          description: Deterministic 64-char lowercase hex SHA-256 digest of trade tape and resting book
+    StressBurstRequest:
+      type: object
+      properties:
+        symbol:
+          type: string
+          default: NVDA-X
+        orderCount:
+          type: integer
+          minimum: 100
+          maximum: 50000
+          default: 10000
+        seed:
+          type: integer
+          default: 20260401
+        luldEnabled:
+          type: boolean
+          default: true
+        luldBandBps:
+          type: integer
+          default: 500
+        flashCrashShock:
+          type: boolean
+          default: false
+        icebergRatio:
+          type: number
+          default: 0.12
+        stpRatio:
+          type: number
+          default: 0.08
+        cancelRatio:
+          type: number
+          default: 0.15
+    StressBurstResponse:
+      type: object
+      required: [symbol, orderCount, totalFills, tradeTapeSha256]
+      properties:
+        symbol:
+          type: string
+        orderCount:
+          type: integer
+        seed:
+          type: integer
+        elapsedMs:
+          type: number
+        throughputOrdersPerSec:
+          type: number
+        totalFills:
+          type: integer
+        totalVolume:
+          type: integer
+          format: int64
+        tradeTapeSha256:
+          type: string
+    TickToTradeRequest:
+      type: object
+      properties:
+        loadFactor:
+          type: number
+          minimum: 0.05
+          maximum: 0.99
+          default: 0.65
+        ringBufferSize:
+          type: integer
+          default: 65536
+        zeroAllocPool:
+          type: boolean
+          default: true
+        payloadBytes:
+          type: integer
+          default: 128
+    TickToTradeResponse:
+      type: object
+      required: [engineVersion, bypassVsKernelSpeedup, fpgaVsKernelSpeedup, fpgaVsBypassSpeedup]
+      properties:
+        engineVersion:
+          type: string
+        bypassVsKernelSpeedup:
+          type: number
+        fpgaVsKernelSpeedup:
+          type: number
+        fpgaVsBypassSpeedup:
+          type: number
+    ProtocolParseRequest:
+      type: object
+      required: [payload]
+      properties:
+        protocol:
+          type: string
+          enum: [AUTO, FIX_4_4, ITCH_5_0]
+          default: AUTO
+        payload:
+          type: string
+          example: "8=FIX.4.4|9=117|35=D|49=KESTREL_CLI|56=KESTREL_ME|34=1|52=20261204-07:15:00.000|11=CL-1001|55=NVDA-X|54=1|38=250|40=2|44=185.02|59=0|10=115|"
+        reEncode:
+          type: boolean
+          default: true
+    ProtocolParseResponse:
+      type: object
+      required: [protocolDetected, messageType, valid, checksumValid, bodyLengthValid]
+      properties:
+        protocolDetected:
+          type: string
+        messageType:
+          type: string
+        messageTypeName:
+          type: string
+        valid:
+          type: boolean
+        checksumValid:
+          type: boolean
+        bodyLengthValid:
+          type: boolean
+        normalizedWire:
+          type: string
+        hexDump:
+          type: string

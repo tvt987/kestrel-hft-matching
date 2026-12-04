@@ -1,0 +1,120 @@
+import fs from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { sha256Hex } from "../engine/sha256";
+import { TRANSLATIONS } from "../i18n/translations";
+
+const TERMINAL_ROOT = path.resolve(__dirname, "..", "..");
+const SRC_DIR = path.join(TERMINAL_ROOT, "src");
+
+function collectSourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === "__tests__") continue;
+      out.push(...collectSourceFiles(full));
+    } else if (/\.(ts|tsx|css)$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+function flattenKeys(obj: Record<string, unknown>, prefix = ""): string[] {
+  const keys: string[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    const next = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      keys.push(...flattenKeys(v as Record<string, unknown>, next));
+    } else {
+      keys.push(next);
+    }
+  }
+  return keys.sort();
+}
+
+describe("Security, OWASP CSP, SAST, Responsive & i18n Guards", () => {
+  it("verifies pure TS SHA-256 against NIST FIPS 180-4 vectors", () => {
+    expect(sha256Hex("")).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(sha256Hex("abc")).toBe("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    expect(sha256Hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")).toBe(
+      "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+  });
+
+  it("enforces Strict OWASP CSP meta tag in index.html without unsafe-eval or frame-ancestors", () => {
+    const html = fs.readFileSync(path.join(TERMINAL_ROOT, "index.html"), "utf8");
+    expect(html).toContain('http-equiv="Content-Security-Policy"');
+    expect(html).toContain("script-src 'self'");
+    expect(html).toContain("object-src 'none'");
+    expect(html).not.toContain("unsafe-eval");
+    expect(html).not.toContain("frame-ancestors");
+  });
+
+  it("has ZERO SAST dangerous DOM/eval sinks across all production src files", () => {
+    const files = collectSourceFiles(SRC_DIR);
+    expect(files.length).toBeGreaterThan(5);
+    for (const file of files) {
+      const content = fs.readFileSync(file, "utf8");
+      expect(content, `innerHTML found in ${file}`).not.toMatch(/\.innerHTML\b/);
+      expect(content, `dangerouslySetInnerHTML found in ${file}`).not.toContain("dangerouslySetInnerHTML");
+      expect(content, `eval() found in ${file}`).not.toMatch(/\beval\s*\(/);
+      expect(content, `new Function found in ${file}`).not.toContain("new Function");
+    }
+  });
+
+  it("contains ZERO UI emojis across production source and index.html", () => {
+    const emojiRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
+    const targets = [...collectSourceFiles(SRC_DIR), path.join(TERMINAL_ROOT, "index.html")];
+    for (const file of targets) {
+      const content = fs.readFileSync(file, "utf8");
+      expect(emojiRe.test(content), `Emoji found in ${file}`).toBe(false);
+    }
+  });
+
+  it("uses replaceChildren() and disposes Three.js resources in LiquidityCanyon3D", () => {
+    const code = fs.readFileSync(path.join(SRC_DIR, "components", "LiquidityCanyon3D.tsx"), "utf8");
+    expect(code).toContain("replaceChildren(");
+    expect(code).toContain("renderer.dispose()");
+    expect(code).toContain("FallbackCanyonSvg");
+  });
+
+  it("lazy-loads 3D Canyon and secondary tabs via React.lazy + Suspense", () => {
+    const appCode = fs.readFileSync(path.join(SRC_DIR, "App.tsx"), "utf8");
+    expect(appCode).toContain('lazy(() => import("./components/LiquidityCanyon3D"))');
+    expect(appCode).toContain('lazy(() => import("./components/LatencyTab"))');
+    expect(appCode).toContain('lazy(() => import("./components/StressLuldTab"))');
+    expect(appCode).toContain('lazy(() => import("./components/ProtocolAuditTab"))');
+    expect(appCode).toContain("<Suspense");
+  });
+
+  it("configures Vite base '/kestrel-hft-matching/' and manualChunks splitting three & react", () => {
+    const viteCfg = fs.readFileSync(path.join(TERMINAL_ROOT, "vite.config.ts"), "utf8");
+    expect(viteCfg).toContain('base: "/kestrel-hft-matching/"');
+    expect(viteCfg).toContain("manualChunks");
+    expect(viteCfg).toContain('"three"');
+    expect(viteCfg).toContain('"react"');
+  });
+
+  it("enforces responsive CSS grid guards (min-width: 0 on .panel and zero bare grid-template-columns: 1fr)", () => {
+    const css = fs.readFileSync(path.join(SRC_DIR, "index.css"), "utf8");
+    expect(css).toMatch(/\.panel\s*\{[^}]*min-width:\s*0;/s);
+    expect(css).toMatch(/\.panel\s*\{[^}]*max-width:\s*100%;/s);
+    expect(css).not.toMatch(/grid-template-columns:\s*1fr\s*;/);
+  });
+
+  it("maintains 100% key parity between EN and VI bilingual translation bundles", () => {
+    const enKeys = flattenKeys(TRANSLATIONS.en as unknown as Record<string, unknown>);
+    const viKeys = flattenKeys(TRANSLATIONS.vi as unknown as Record<string, unknown>);
+    expect(enKeys).toEqual(viKeys);
+    expect(enKeys.length).toBeGreaterThan(75);
+  });
+
+  it("contains authentic Vietnamese translations across all 4 workbench tabs", () => {
+    expect(TRANSLATIONS.vi.tabs.t01).toContain("SỔ LỆNH");
+    expect(TRANSLATIONS.vi.tabs.t02).toContain("ĐỘ TRỄ");
+    expect(TRANSLATIONS.vi.tabs.t03).toContain("NGẮT MẠCH");
+    expect(TRANSLATIONS.vi.tabs.t04).toContain("GIẢI MÃ");
+  });
+});

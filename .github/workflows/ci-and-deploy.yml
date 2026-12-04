@@ -1,0 +1,81 @@
+name: Kestrel HFT CI & GitHub Pages Deploy
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  backend-dotnet:
+    name: .NET 10 Matching Kernel (xUnit)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore & Test (.NET 10 Release)
+        working-directory: services/matching-kernel-dotnet
+        run: dotnet test KestrelMatching.sln -c Release --verbosity normal
+
+  frontend-terminal:
+    name: Kestrel 3D Terminal (Vitest + Vite Build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: web/kestrel-terminal/package-lock.json
+
+      - name: Install Dependencies
+        working-directory: web/kestrel-terminal
+        run: npm ci
+
+      - name: Run Vitest Suite
+        working-directory: web/kestrel-terminal
+        run: npm test
+
+      - name: Build Production Bundle
+        working-directory: web/kestrel-terminal
+        run: npm run build
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages Artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: web/kestrel-terminal/dist
+
+  deploy-pages:
+    name: Deploy to GitHub Pages
+    needs: [backend-dotnet, frontend-terminal]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
