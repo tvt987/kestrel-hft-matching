@@ -2,7 +2,7 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
 export default defineConfig({
-  base: "/kestrel-hft-matching/",
+  base: "./",
   plugins: [react()],
   build: {
     target: "es2022",
@@ -10,15 +10,29 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("node_modules/three")) {
-            return "three";
+          const norm = id.split("\\").join("/");
+          if (norm.includes("node_modules/three")) {
+            return "vendor-three";
           }
           if (
-            id.includes("node_modules/react/") ||
-            id.includes("node_modules/react-dom/") ||
-            id.includes("node_modules/scheduler/")
+            norm.includes("vite/preload-helper") ||
+            norm.includes("/src/engine/matchingEngine") ||
+            norm.includes("node_modules/react/") ||
+            norm.includes("node_modules/react-dom/") ||
+            norm.includes("node_modules/scheduler/")
           ) {
-            return "react";
+            return "vendor-react";
+          }
+          if (
+            norm.includes("/src/components/DeepWorkbench") ||
+            norm.includes("/src/components/LatencyTab") ||
+            norm.includes("/src/components/StressLuldTab") ||
+            norm.includes("/src/components/ProtocolAuditTab") ||
+            norm.includes("/src/engine/chaosSloStressEngine") ||
+            norm.includes("/src/engine/latencyEngine") ||
+            norm.includes("/src/engine/protocolCodec")
+          ) {
+            return "workbench-deep";
           }
           return undefined;
         },

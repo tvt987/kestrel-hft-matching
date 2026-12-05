@@ -1,0 +1,136 @@
+{
+  "schema": "kestrel-hft-golden-vectors-v4.0",
+  "ticksPerDollar": 100,
+  "integerTickVectors": [
+    { "usd": "1.00", "expectedTicks": 100, "expectedPrice": 1.0 },
+    { "usd": "$19.99", "expectedTicks": 1999, "expectedPrice": 19.99 },
+    { "usd": "184.10", "expectedTicks": 18410, "expectedPrice": 184.1 },
+    { "usd": "184.30", "expectedTicks": 18430, "expectedPrice": 184.3 },
+    { "usd": "185.02", "expectedTicks": 18502, "expectedPrice": 185.02 },
+    { "usd": "185.05", "expectedTicks": 18505, "expectedPrice": 185.05 }
+  ],
+  "notionalVectors": {
+    "fills": [
+      { "priceTicks": 18502, "quantity": 220 },
+      { "priceTicks": 18502, "quantity": 150 },
+      { "priceTicks": 18505, "quantity": 380 }
+    ],
+    "expectedNotionalTicks": 13877640
+  },
+  "icebergReplenishmentTailLoss": {
+    "symbol": "NVDA-X",
+    "luld": { "enabled": true, "referencePriceTicks": 18500, "bandBps": 500 },
+    "orders": [
+      { "orderId": "ICE-1", "action": "NEW", "side": "SELL", "type": "ICEBERG", "priceTicks": 18505, "quantity": 300, "displayQty": 100, "traderId": "MM1", "stpMode": "NONE" },
+      { "orderId": "LMT-2", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18505, "quantity": 80, "displayQty": 80, "traderId": "MM2", "stpMode": "NONE" },
+      { "orderId": "BUY-SWEEP", "action": "NEW", "side": "BUY", "type": "LIMIT", "priceTicks": 18505, "quantity": 250, "displayQty": 250, "traderId": "ALPHA", "stpMode": "NONE" }
+    ],
+    "expectedTrades": [
+      { "restingOrderId": "ICE-1", "priceTicks": 18505, "quantity": 100 },
+      { "restingOrderId": "LMT-2", "priceTicks": 18505, "quantity": 80 },
+      { "restingOrderId": "ICE-1", "priceTicks": 18505, "quantity": 70 }
+    ],
+    "expectedRemainingVisibleQty": 30,
+    "expectedRemainingHiddenQty": 100,
+    "expectedReplenishments": 1,
+    "expectedNotionalTicks": 4626250,
+    "expectedTradeTapeSha256": "17c0b4dc50027e254cdfebbcbb4c559ab6c960a23481bdff4e48fd699d066a8d"
+  },
+  "atomicFokAndPostOnly": {
+    "fokSetupOrders": [
+      { "orderId": "A1", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18500, "quantity": 100, "displayQty": 100, "traderId": "MM1", "stpMode": "NONE" },
+      { "orderId": "A2", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18505, "quantity": 100, "displayQty": 100, "traderId": "MM2", "stpMode": "NONE" }
+    ],
+    "fokRejectedOrder": { "orderId": "B-FOK", "action": "NEW", "side": "BUY", "type": "FOK", "priceTicks": 18505, "quantity": 250, "displayQty": 250, "traderId": "ALPHA", "stpMode": "NONE" },
+    "expectedUnmutatedFokSha256": "132e1292305393db15776cc4d1bbf68acbbbf94195fb721c9affcffa8d84d602",
+    "postOnlySetupOrder": { "orderId": "A1", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18502, "quantity": 100, "displayQty": 100, "traderId": "MM1", "stpMode": "NONE" },
+    "postOnlyRejectedOrder": { "orderId": "B-PO", "action": "NEW", "side": "BUY", "type": "POST_ONLY", "priceTicks": 18502, "quantity": 50, "displayQty": 50, "traderId": "MAKER", "stpMode": "NONE" },
+    "expectedUnmutatedPostOnlySha256": "37e9b924e14c040c392f9fe71c16203e42f7dfcfc22569d39f7d0106ae0de0c4"
+  },
+  "selfTradePrevention": {
+    "cancelRestingOrders": [
+      { "orderId": "A-OWN", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18502, "quantity": 100, "displayQty": 100, "traderId": "TRD-ALPHA", "stpMode": "NONE" },
+      { "orderId": "A-EXT", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18502, "quantity": 100, "displayQty": 100, "traderId": "TRD-MM01", "stpMode": "NONE" },
+      { "orderId": "B-AGG", "action": "NEW", "side": "BUY", "type": "LIMIT", "priceTicks": 18502, "quantity": 100, "displayQty": 100, "traderId": "TRD-ALPHA", "stpMode": "CANCEL_RESTING" }
+    ],
+    "expectedCancelRestingFilledOrderId": "A-EXT",
+    "expectedCancelRestingStpTriggers": 1,
+    "expectedCancelRestingSha256": "6db55155ff216f15bb277009158be3110ebd396a1a4de417b5bcd82ea6b13af7",
+    "cancelAggressingOrders": [
+      { "orderId": "A-OWN", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18502, "quantity": 100, "displayQty": 100, "traderId": "TRD-ALPHA", "stpMode": "NONE" },
+      { "orderId": "B-AGG", "action": "NEW", "side": "BUY", "type": "LIMIT", "priceTicks": 18502, "quantity": 100, "displayQty": 100, "traderId": "TRD-ALPHA", "stpMode": "CANCEL_AGGRESSING" }
+    ],
+    "expectedCancelAggressingTrades": 0,
+    "expectedCancelAggressingRestingQty": 100,
+    "expectedCancelAggressingStpTriggers": 1,
+    "expectedCancelAggressingSha256": "37e9b924e14c040c392f9fe71c16203e42f7dfcfc22569d39f7d0106ae0de0c4"
+  },
+  "luldHaltedStateMachine": {
+    "referencePriceTicks": 18500,
+    "bandBps": 500,
+    "haltThresholdMs": 15000,
+    "breachesToHalt": 3,
+    "expectedLowerBandTicks": 17575,
+    "expectedUpperBandTicks": 19425,
+    "orders": [
+      { "orderId": "REST-B1", "action": "NEW", "side": "BUY", "type": "LIMIT", "priceTicks": 18490, "quantity": 100, "displayQty": 100, "traderId": "MM1", "stpMode": "NONE" },
+      { "orderId": "REST-A1", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 18510, "quantity": 120, "displayQty": 120, "traderId": "MM2", "stpMode": "NONE" },
+      { "orderId": "BR-1", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 17500, "quantity": 50, "displayQty": 50, "traderId": "SHK1", "stpMode": "NONE" },
+      { "orderId": "BR-2", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 17490, "quantity": 50, "displayQty": 50, "traderId": "SHK2", "stpMode": "NONE" },
+      { "orderId": "BR-3", "action": "NEW", "side": "SELL", "type": "LIMIT", "priceTicks": 17480, "quantity": 50, "displayQty": 50, "traderId": "SHK3", "stpMode": "NONE" },
+      { "orderId": "HALT-CROSS", "action": "NEW", "side": "BUY", "type": "LIMIT", "priceTicks": 18510, "quantity": 120, "displayQty": 120, "traderId": "ALPHA", "stpMode": "NONE" },
+      { "orderId": "REST-B1", "action": "CANCEL" }
+    ],
+    "expectedState": "HALTED",
+    "expectedHaltCount": 1,
+    "expectedTrades": 0,
+    "expectedRejectedOrders": 4,
+    "expectedCancelledOrders": 1,
+    "expectedRemainingBids": 0,
+    "expectedRemainingAskQty": 120,
+    "expectedSha256": "30c19fb74e3bc5c041fb983a9cbd3c7bcacc03a07aac03c78aa910f579429248"
+  },
+  "deterministicTapeDigests": {
+    "xorshift32Seed": 20260401,
+    "expectedFirst8Xorshift32": [
+      463064520,
+      1715161048,
+      3603453880,
+      1540885831,
+      342413215,
+      3204317970,
+      2903767004,
+      2934692648
+    ],
+    "seedBookSha256": "cf29117a5e623a374011fed9e7e460cd2f3dab519f2466a0c4c3c6f90804f6fe",
+    "mixedBatchSha256": "6437920e018ded7489b31b06ee1da231fbcb5cd596ad07b6cb297fcbf2a880c4",
+    "burst10kNormal": {
+      "orderCount": 10000,
+      "seed": 20260401,
+      "bandBps": 500,
+      "flashCrashShock": false,
+      "expectedTotalFills": 8193,
+      "expectedTotalVolume": 466119,
+      "expectedLuldState": "NORMAL",
+      "expectedSha256": "26dd6dcf33257bd4a2166ec2dbfd525a20d02709be2022756ca2cc9f8316c7ce"
+    },
+    "burst2kFlashCrash": {
+      "orderCount": 2000,
+      "seed": 20260401,
+      "bandBps": 500,
+      "flashCrashShock": true,
+      "expectedLuldState": "HALTED",
+      "expectedHaltCount": 1,
+      "expectedSha256": "9fce143723dd2bde7aab35b46d7083865135c8f99e71b58f262608db2fe8e52e"
+    }
+  },
+  "wireAndLatencyVectors": {
+    "fix44Wire": "8=FIX.4.4|9=117|35=D|49=KESTREL_CLI|56=KESTREL_ME|34=1|52=20261204-07:15:00.000|11=CL-1001|55=NVDA-X|54=1|38=250|40=2|44=185.02|59=0|10=115|",
+    "itch50AddHex": "41002A00071F1ACEDBD24000000000000DBBA142000001904E5644412D582020001C3B58",
+    "itch50HaltHex": "48002A00091F1BF8DFE2004E5644412D58202048204C554450",
+    "latencyBaselinesNs": {
+      "loadFactor065": { "kernelP50Ns": 18400.0, "bypassP50Ns": 1900.0, "fpgaP50Ns": 420.0 },
+      "loadFactor085": { "kernelP50Ns": 20967.0, "bypassP50Ns": 1947.7, "fpgaP50Ns": 420.9 }
+    }
+  }
+}

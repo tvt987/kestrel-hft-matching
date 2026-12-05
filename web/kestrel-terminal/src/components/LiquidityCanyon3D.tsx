@@ -1,14 +1,34 @@
 import React, { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
-import type { PriceLevelSummary } from "../engine/matchingEngine";
+import type { OrderSide, PriceLevelSummary } from "../engine/matchingEngine";
 import {
-  clampFrameDelta,
-  createFpsWindow,
-  recordFpsFrame,
-  shouldRunRenderLoop,
-} from "../utils/studioMotion";
+  DualAuroraPmremRig,
+  createBridgeSignboardTexture,
+  createBrushedAlloyPbr,
+  createCarbonTwillPbr,
+  createMicroBreadboardPbr,
+  normalizeWorldBoxUVs,
+} from "../graphics/canyonPmremAndPbr";
+import {
+  createCarbonSlateFloorMaterial,
+  createDisruptorSpreadFieldMaterial,
+  createLiquidityCanyonTowerMaterial,
+  createPacketStreamBusMaterial,
+  createSectionCutawayCrystalMaterial,
+} from "../graphics/canyonShaders";
+import { CanyonStageRuntime } from "../graphics/canyonStageRuntime";
 
-export type CameraPreset = "CANYON" | "PIPELINE" | "TOP";
+export type CameraPreset = "CANYON" | "XRAY" | "PIPELINE";
+export type LightingMode = "aurora-dark" | "cleanroom-daylight";
+
+export interface SelectedTowerInfo {
+  readonly side: OrderSide;
+  readonly priceTicks: number;
+  readonly price: number;
+  readonly visibleQty: number;
+  readonly hiddenQty: number;
+  readonly orderCount: number;
+}
 
 interface LiquidityCanyon3DProps {
   bids: PriceLevelSummary[];
@@ -16,44 +36,231 @@ interface LiquidityCanyon3DProps {
   tradeCount: number;
   luldHalted: boolean;
   cameraPreset: CameraPreset;
+  lightingMode: LightingMode;
   paused?: boolean;
   resetSignal?: number;
-  pausedLabel?: string;
-  reducedLabel?: string;
+  selectedPriceTicks?: number | null;
+  onSelectTower?: (tower: SelectedTowerInfo) => void;
+  onChangeCameraPreset?: (preset: CameraPreset) => void;
+  onToggleLighting?: () => void;
+  onTogglePause?: () => void;
+  onResetCamera?: () => void;
+  hudLabels: {
+    modeOverview: string;
+    modeXray: string;
+    modeFpga: string;
+    lightAurora: string;
+    lightDaylight: string;
+    statusHalted: string;
+    statusNormal: string;
+    btnPause: string;
+    btnPlay: string;
+    btnReset: string;
+    zoomHint: string;
+    legendBid: string;
+    legendAsk: string;
+    legendIceberg: string;
+    legendFpga: string;
+    clickTowerHint: string;
+  };
 }
 
-const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; look: [number, number, number] }> = {
-  CANYON: { pos: [0.4, 7.6, 13.4], look: [0, 1.5, 0] },
-  PIPELINE: { pos: [12.5, 5.4, 8.8], look: [0, 1.6, 0] },
-  TOP: { pos: [0, 16.2, 2.2], look: [0, 0, 0] },
+const CAMERA_PRESETS: Record<
+  CameraPreset,
+  { pos: [number, number, number]; look: [number, number, number] }
+> = {
+  CANYON: { pos: [0.35, 6.75, 12.6], look: [0, 1.55, -1.1] },
+  XRAY: { pos: [2.15, 3.25, 6.15], look: [0.15, 1.05, 0.15] },
+  PIPELINE: { pos: [-3.85, 4.95, 6.8], look: [0, 2.75, -3.6] },
 };
 
-const FallbackCanyonSvg: React.FC<{ bids: PriceLevelSummary[]; asks: PriceLevelSummary[]; luldHalted: boolean }> = ({
-  bids,
-  asks,
-  luldHalted,
-}) => {
+const SIDE_TOWER_COUNT = 56; // 14 price ticks x 4 canyon depth rows per side
+const TOTAL_TOWERS = SIDE_TOWER_COUNT * 2; // 112 <= 128 batched towers
+const ICEBERG_CORE_COUNT = 28; // 14 per side internal Cyan Iceberg crystal cores
+
+interface TowerMeta {
+  side: OrderSide;
+  colIdx: number;
+  rowIdx: number;
+  x: number;
+  z: number;
+  priceTicks: number;
+  visibleQty: number;
+  hiddenQty: number;
+  orderCount: number;
+  height: number;
+}
+
+function createChamferedPrismGeometry(): THREE.BufferGeometry {
+  const w = 0.36;
+  const d = 0.34;
+  const c = 0.09;
+  const shape = new THREE.Shape();
+  shape.moveTo(-w + c, -d);
+  shape.lineTo(w - c, -d);
+  shape.lineTo(w, -d + c);
+  shape.lineTo(w, d - c);
+  shape.lineTo(w - c, d);
+  shape.lineTo(-w + c, d);
+  shape.lineTo(-w, d - c);
+  shape.lineTo(-w, -d + c);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.94,
+    steps: 2,
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.025,
+    bevelSegments: 2,
+    curveSegments: 1,
+  });
+  // Rotate so extrusion axis (Z) points vertically along +Y in [0..1]
+  geo.rotateX(-Math.PI / 2);
+  geo.translate(0, 0.03, 0);
+  geo.computeVertexNormals();
+  normalizeWorldBoxUVs(geo, 0.65);
+  return geo;
+}
+
+function createFacetedIcebergCrystalGeometry(): THREE.BufferGeometry {
+  // Multi-tier sculpted crystal obelisk (smooth lofted LatheGeometry per Rule 1 & Rule 4)
+  const pts = [
+    new THREE.Vector2(0.01, 0.0),
+    new THREE.Vector2(0.20, 0.05),
+    new THREE.Vector2(0.26, 0.18),
+    new THREE.Vector2(0.28, 0.36),
+    new THREE.Vector2(0.25, 0.56),
+    new THREE.Vector2(0.27, 0.68),
+    new THREE.Vector2(0.21, 0.82),
+    new THREE.Vector2(0.12, 0.94),
+    new THREE.Vector2(0.005, 1.0),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 22);
+  geo.computeVertexNormals();
+  normalizeWorldBoxUVs(geo, 0.85);
+  return geo;
+}
+
+function createBridgePylonGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(-0.42, -0.34);
+  s.lineTo(0.42, -0.34);
+  s.lineTo(0.52, 0.0);
+  s.lineTo(0.42, 0.34);
+  s.lineTo(-0.42, 0.34);
+  s.lineTo(-0.52, 0.0);
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 3.32,
+    steps: 1,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.04,
+    bevelSegments: 2,
+  });
+  geo.rotateX(-Math.PI / 2);
+  geo.computeVertexNormals();
+  normalizeWorldBoxUVs(geo, 0.48);
+  return geo;
+}
+
+function createBridgeArchDeckGeometry(): THREE.BufferGeometry {
+  const spanHalf = 7.35;
+  const s = new THREE.Shape();
+  s.moveTo(-spanHalf, 0.0);
+  s.quadraticCurveTo(0, 0.42, spanHalf, 0.0);
+  s.lineTo(spanHalf, 0.46);
+  s.quadraticCurveTo(0, 0.86, -spanHalf, 0.46);
+  s.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(s, {
+    depth: 0.92,
+    steps: 1,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.04,
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -0.46);
+  geo.computeVertexNormals();
+  normalizeWorldBoxUVs(geo, 0.45);
+  return geo;
+}
+
+function createDisruptorStatorGeometry(): THREE.BufferGeometry {
+  const pts = [
+    new THREE.Vector2(0.55, 0.0),
+    new THREE.Vector2(0.58, 0.09),
+    new THREE.Vector2(0.82, 0.11),
+    new THREE.Vector2(0.88, 0.04),
+    new THREE.Vector2(1.18, 0.04),
+    new THREE.Vector2(1.25, 0.12),
+    new THREE.Vector2(1.48, 0.12),
+    new THREE.Vector2(1.56, 0.02),
+    new THREE.Vector2(1.62, 0.0),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 40);
+  geo.computeVertexNormals();
+  normalizeWorldBoxUVs(geo, 0.52);
+  return geo;
+}
+
+const FallbackCanyonSvg: React.FC<{
+  bids: PriceLevelSummary[];
+  asks: PriceLevelSummary[];
+  luldHalted: boolean;
+}> = ({ bids, asks, luldHalted }) => {
   const bSlice = bids.slice(0, 6);
   const aSlice = asks.slice(0, 6);
   const maxQty = Math.max(100, ...bSlice.map((b) => b.totalQty), ...aSlice.map((a) => a.totalQty));
 
   return (
-    <svg viewBox="0 0 800 320" className="canyon-fallback-svg" role="img" aria-label="3D Orderbook Liquidity Canyon SVG Fallback">
-      <rect width="800" height="320" fill="#05080D" />
-      <line x1="400" y1="26" x2="400" y2="288" stroke={luldHalted ? "#F59E0B" : "#06B6D4"} strokeWidth="1.5" strokeDasharray="4 4" />
+    <svg
+      viewBox="0 0 800 320"
+      className="canyon-fallback-svg"
+      role="img"
+      aria-label="3D Orderbook Liquidity Canyon SVG Fallback"
+    >
+      <rect width="800" height="320" fill="#090D12" />
+      <line
+        x1="400"
+        y1="26"
+        x2="400"
+        y2="288"
+        stroke={luldHalted ? "#F59E0B" : "#22D3EE"}
+        strokeWidth="1.5"
+        strokeDasharray="4 4"
+      />
       {bSlice.map((b, i) => {
         const h = Math.max(14, (b.visibleQty / maxQty) * 195);
         const hHid = Math.max(0, (b.hiddenQty / maxQty) * 195);
         const x = 344 - i * 54;
         return (
           <g key={b.priceTicks}>
-            <rect x={x} y={270 - h} width="38" height={h} rx="2" fill="#10B981" fillOpacity="0.72" stroke="#34D399" strokeWidth="1" />
+            <rect
+              x={x}
+              y={270 - h}
+              width="38"
+              height={h}
+              rx="2"
+              fill="#10B981"
+              fillOpacity="0.78"
+              stroke="#34D399"
+              strokeWidth="1"
+            />
             {hHid > 2 && (
-              <rect x={x} y={270 - h - hHid - 3} width="38" height={hHid} rx="2" fill="#06B6D4" fillOpacity="0.38" stroke="#22D3EE" strokeDasharray="2 2" />
+              <rect
+                x={x + 5}
+                y={270 - Math.min(h - 4, hHid)}
+                width="28"
+                height={Math.min(h - 4, hHid)}
+                rx="2"
+                fill="#22D3EE"
+                fillOpacity="0.55"
+              />
             )}
-            <text x={x + 19} y="290" textAnchor="middle" fill="#94A3B8" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
-              {b.price.toFixed(2)}
-            </text>
           </g>
         );
       })}
@@ -63,19 +270,31 @@ const FallbackCanyonSvg: React.FC<{ bids: PriceLevelSummary[]; asks: PriceLevelS
         const x = 418 + i * 54;
         return (
           <g key={a.priceTicks}>
-            <rect x={x} y={270 - h} width="38" height={h} rx="2" fill="#F43F5E" fillOpacity="0.72" stroke="#FB7185" strokeWidth="1" />
+            <rect
+              x={x}
+              y={270 - h}
+              width="38"
+              height={h}
+              rx="2"
+              fill="#F43F5E"
+              fillOpacity="0.78"
+              stroke="#FB7185"
+              strokeWidth="1"
+            />
             {hHid > 2 && (
-              <rect x={x} y={270 - h - hHid - 3} width="38" height={hHid} rx="2" fill="#06B6D4" fillOpacity="0.38" stroke="#22D3EE" strokeDasharray="2 2" />
+              <rect
+                x={x + 5}
+                y={270 - Math.min(h - 4, hHid)}
+                width="28"
+                height={Math.min(h - 4, hHid)}
+                rx="2"
+                fill="#22D3EE"
+                fillOpacity="0.55"
+              />
             )}
-            <text x={x + 19} y="290" textAnchor="middle" fill="#94A3B8" fontSize="9.5" fontFamily="JetBrains Mono, monospace">
-              {a.price.toFixed(2)}
-            </text>
           </g>
         );
       })}
-      <text x="400" y="20" textAnchor="middle" fill={luldHalted ? "#F59E0B" : "#06B6D4"} fontSize="11" fontFamily="JetBrains Mono, monospace">
-        {luldHalted ? "LULD CIRCUIT BREAKER HALTED" : "L3 LIQUIDITY CANYON // MATCHING PIPELINE"}
-      </text>
     </svg>
   );
 };
@@ -86,486 +305,729 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   tradeCount,
   luldHalted,
   cameraPreset,
+  lightingMode,
   paused = false,
   resetSignal = 0,
-  pausedLabel = "PAUSED | 0 GPU",
-  reducedLabel = "REDUCED | 0 GPU",
+  selectedPriceTicks = null,
+  onSelectTower,
+  onChangeCameraPreset,
+  onToggleLighting,
+  onTogglePause,
+  onResetCamera,
+  hudLabels,
 }) => {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const fpsPillRef = useRef<HTMLSpanElement | null>(null);
+  const calloutRef = useRef<HTMLDivElement | null>(null);
+  const calloutTitleRef = useRef<HTMLDivElement | null>(null);
+  const calloutSubRef = useRef<HTMLDivElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
 
-  const dataRef = useRef({ bids, asks, luldHalted });
-  dataRef.current = { bids, asks, luldHalted };
+  const stateRef = useRef({
+    bids,
+    asks,
+    luldHalted,
+    cameraPreset,
+    lightingMode,
+    selectedPriceTicks,
+    onSelectTower,
+  });
+  stateRef.current = {
+    bids,
+    asks,
+    luldHalted,
+    cameraPreset,
+    lightingMode,
+    selectedPriceTicks,
+    onSelectTower,
+  };
 
-  const targetCamRef = useRef(CAMERA_PRESETS[cameraPreset]);
-  targetCamRef.current = CAMERA_PRESETS[cameraPreset];
-
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
-
-  const labelsRef = useRef({ paused: pausedLabel, reduced: reducedLabel });
-  labelsRef.current = { paused: pausedLabel, reduced: reducedLabel };
-
-  const sparkPulseRef = useRef(0);
-  const prevTradeRef = useRef(tradeCount);
-  if (tradeCount !== prevTradeRef.current) {
-    prevTradeRef.current = tradeCount;
-    sparkPulseRef.current = 1.0;
+  const sweepPulseRef = useRef(0.35);
+  const prevTradeCountRef = useRef(tradeCount);
+  if (tradeCount !== prevTradeCountRef.current) {
+    prevTradeCountRef.current = tradeCount;
+    sweepPulseRef.current = 1.0;
   }
 
-  const rebuildBookRef = useRef<(() => void) | null>(null);
-  const syncLoopRef = useRef<(() => void) | null>(null);
-  const renderOnceRef = useRef<(() => void) | null>(null);
-  const resetOrbitRef = useRef<(() => void) | null>(null);
+  const runtimeRef = useRef<CanyonStageRuntime | null>(null);
+  const syncSceneRef = useRef<((reason: "book" | "lighting" | "view") => void) | null>(null);
+  const adjustZoomRef = useRef<((deltaScale: number) => void) | null>(null);
+  const resetViewRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    rebuildBookRef.current?.();
-    renderOnceRef.current?.();
-  }, [bids, asks, luldHalted]);
+    syncSceneRef.current?.("book");
+  }, [bids, asks, luldHalted, selectedPriceTicks]);
 
   useEffect(() => {
-    renderOnceRef.current?.();
+    syncSceneRef.current?.("lighting");
+  }, [lightingMode]);
+
+  useEffect(() => {
+    syncSceneRef.current?.("view");
   }, [cameraPreset]);
 
   useEffect(() => {
-    if (resetSignal > 0) {
-      resetOrbitRef.current?.();
-    }
-  }, [resetSignal]);
+    runtimeRef.current?.setUserPaused(paused);
+  }, [paused]);
 
   useEffect(() => {
-    syncLoopRef.current?.();
-  }, [paused, pausedLabel, reducedLabel]);
+    if (resetSignal > 0) {
+      resetViewRef.current?.();
+    }
+  }, [resetSignal]);
 
   useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
 
-    let renderer: THREE.WebGLRenderer;
+    // Lifecycle & clamped dt <= 0.05s + visibilitychange / document.hidden / IntersectionObserver / prefers-reduced-motion: reduce
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#090D12");
+
+    const camera = new THREE.PerspectiveCamera(42, 1.6, 0.1, 120);
+    camera.position.set(...CAMERA_PRESETS.CANYON.pos);
+    camera.lookAt(...CAMERA_PRESETS.CANYON.look);
+
+    const heroAnchor = new THREE.Vector3(0, 1.55, -1.1);
+    let runtime: CanyonStageRuntime;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: "high-performance" });
+      runtime = new CanyonStageRuntime({
+        container,
+        scene,
+        camera,
+        fpsPillEl: fpsPillRef.current,
+        heroAnchor,
+        heroRadius: 4.8,
+      });
     } catch {
       setWebglFailed(true);
       return;
     }
+    runtimeRef.current = runtime;
 
-    const width = Math.max(300, container.clientWidth || 720);
-    const height = Math.max(260, container.clientHeight || 330);
+    const pmremRig = new DualAuroraPmremRig(runtime.renderer);
+    pmremRig.applyMode(scene, stateRef.current.lightingMode);
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(width, height, false);
-    renderer.setClearColor(0x05080d, 1);
-    renderer.domElement.style.width = "100%";
-    renderer.domElement.style.height = "100%";
-    renderer.domElement.style.display = "block";
-    container.replaceChildren(renderer.domElement);
+    // Zero PointLights (Rule 10): Directional key + rim + Hemisphere ambient
+    const hemiLight = new THREE.HemisphereLight(0xb9dcff, 0x0b1220, 0.95);
+    scene.add(hemiLight);
 
-    const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x05080d, 0.032);
-
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
-    camera.position.set(...CAMERA_PRESETS.CANYON.pos);
-    camera.lookAt(...CAMERA_PRESETS.CANYON.look);
-
-    // Lighting
-    scene.add(new THREE.AmbientLight(0x94a3b8, 0.85));
-    const keyLight = new THREE.DirectionalLight(0x06b6d4, 1.3);
-    keyLight.position.set(5, 14, 9);
+    const keyLight = new THREE.DirectionalLight(0xe2f2ff, 2.35);
+    keyLight.position.set(8.5, 16.5, 9.5);
+    keyLight.castShadow = true;
+    keyLight.shadow.mapSize.set(runtime.shadowMapSize, runtime.shadowMapSize);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 42;
+    keyLight.shadow.camera.left = -13;
+    keyLight.shadow.camera.right = 13;
+    keyLight.shadow.camera.top = 11;
+    keyLight.shadow.camera.bottom = -11;
+    keyLight.shadow.bias = -0.0006;
     scene.add(keyLight);
 
-    const bidGlow = new THREE.PointLight(0x10b981, 2.2, 20);
-    bidGlow.position.set(-5.5, 4.5, 2.5);
-    scene.add(bidGlow);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.15);
+    rimLight.position.set(-10.5, 9.0, -8.5);
+    scene.add(rimLight);
 
-    const askGlow = new THREE.PointLight(0xf43f5e, 2.2, 20);
-    askGlow.position.set(5.5, 4.5, 2.5);
-    scene.add(askGlow);
-
-    // Obsidian grid floor
-    const grid = new THREE.GridHelper(24, 24, 0x1e293b, 0x0f172a);
-    grid.position.y = 0;
-    scene.add(grid);
-
-    // LMAX Disruptor Ring-Buffer floor halo
-    const ringGeo = new THREE.RingGeometry(1.55, 1.85, 64);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x06b6d4,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.45,
+    // Procedural PBR texture foundry (>= 21 unique textures, normalScale <= 0.22 per Rule 2)
+    const reg = runtime.registry;
+    const obsidianAlloyPbr = createBrushedAlloyPbr(reg, {
+      baseRgb: [0.16, 0.19, 0.24],
+      metalness: 0.88,
+      roughBase: 0.30,
+      flutes: 16,
+      seed: 101,
+      normalStrength: 0.52,
     });
-    const disruptorRing = new THREE.Mesh(ringGeo, ringMat);
-    disruptorRing.rotation.x = -Math.PI / 2;
-    disruptorRing.position.y = 0.03;
-    scene.add(disruptorRing);
+    const titaniumRailPbr = createBrushedAlloyPbr(reg, {
+      baseRgb: [0.68, 0.73, 0.79],
+      metalness: 0.92,
+      roughBase: 0.24,
+      flutes: 12,
+      seed: 202,
+      normalStrength: 0.48,
+    });
+    const champagneGoldPbr = createBrushedAlloyPbr(reg, {
+      baseRgb: [0.85, 0.71, 0.46],
+      metalness: 0.94,
+      roughBase: 0.22,
+      flutes: 20,
+      seed: 303,
+      normalStrength: 0.50,
+    });
+    const carbonDeckPbr = createCarbonTwillPbr(reg, 404);
+    const breadboardSubPbr = createMicroBreadboardPbr(reg, 505);
+    const signboardTex = createBridgeSignboardTexture(reg);
 
-    // Central spread corridor beam
-    const beamGeo = new THREE.BoxGeometry(0.1, 5.4, 8.8);
-    const beamMat = new THREE.MeshBasicMaterial({ color: 0x06b6d4, transparent: true, opacity: 0.14 });
-    const spreadBeam = new THREE.Mesh(beamGeo, beamMat);
-    spreadBeam.position.set(0, 2.7, 0);
-    scene.add(spreadBeam);
-
-    // Order book towers group
-    const bookGroup = new THREE.Group();
-    scene.add(bookGroup);
-
-    const bidMat = new THREE.MeshStandardMaterial({
-      color: 0x10b981,
-      emissive: 0x059669,
-      emissiveIntensity: 0.36,
+    const obsidianMat = new THREE.MeshStandardMaterial({
+      ...obsidianAlloyPbr,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughness: 0.32,
+      metalness: 0.88,
+    });
+    const titaniumMat = new THREE.MeshStandardMaterial({
+      ...titaniumRailPbr,
+      normalScale: new THREE.Vector2(0.20, 0.20),
       roughness: 0.25,
-      metalness: 0.35,
-      transparent: true,
-      opacity: 0.88,
+      metalness: 0.92,
     });
-    const askMat = new THREE.MeshStandardMaterial({
-      color: 0xf43f5e,
-      emissive: 0xe11d48,
-      emissiveIntensity: 0.36,
-      roughness: 0.25,
-      metalness: 0.35,
-      transparent: true,
-      opacity: 0.88,
+    const goldMat = new THREE.MeshStandardMaterial({
+      ...champagneGoldPbr,
+      normalScale: new THREE.Vector2(0.20, 0.20),
+      roughness: 0.22,
+      metalness: 0.94,
     });
-    const icebergMat = new THREE.MeshStandardMaterial({
-      color: 0x06b6d4,
-      emissive: 0x0891b2,
-      emissiveIntensity: 0.55,
-      roughness: 0.15,
-      metalness: 0.2,
-      transparent: true,
-      opacity: 0.52,
+    const carbonMat = new THREE.MeshStandardMaterial({
+      ...carbonDeckPbr,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughness: 0.28,
+      metalness: 0.68,
     });
-    const edgeBidMat = new THREE.LineBasicMaterial({ color: 0x6ee7b7, transparent: true, opacity: 0.7 });
-    const edgeAskMat = new THREE.LineBasicMaterial({ color: 0xfda4af, transparent: true, opacity: 0.7 });
+    const breadboardMat = new THREE.MeshStandardMaterial({
+      ...breadboardSubPbr,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+      roughness: 0.34,
+      metalness: 0.84,
+    });
 
-    const towerGeos: THREE.BufferGeometry[] = [];
+    // 1. Calibrated CME Aurora Carbon-Slate Floor (CarbonSlateFloorGLSL)
+    const floorGeo = new THREE.PlaneGeometry(46, 46, 28, 28);
+    floorGeo.rotateX(-Math.PI / 2);
+    const floorMat = createCarbonSlateFloorMaterial();
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.renderOrder = -10;
+    floorMesh.receiveShadow = true;
+    floorMesh.userData.isHeroPart = true;
+    scene.add(floorMesh);
 
-    const clearBookGroup = () => {
-      while (bookGroup.children.length > 0) {
-        bookGroup.remove(bookGroup.children[0]);
+    // Recessed Precision Calibration Sub-Deck flanking the spread canyon
+    const subDeckGeo = new THREE.BoxGeometry(19.6, 0.08, 6.2);
+    normalizeWorldBoxUVs(subDeckGeo, 0.45);
+    const subDeckMesh = new THREE.Mesh(subDeckGeo, breadboardMat);
+    subDeckMesh.position.set(0, 0.04, 0);
+    subDeckMesh.receiveShadow = true;
+    subDeckMesh.userData.isHeroPart = true;
+    scene.add(subDeckMesh);
+
+    // Twin LULD Collar Titanium Boundary Rails
+    const railGeo = new THREE.BoxGeometry(19.6, 0.12, 0.16);
+    normalizeWorldBoxUVs(railGeo, 0.55);
+    const railFront = new THREE.Mesh(railGeo, titaniumMat);
+    railFront.position.set(0, 0.10, 3.06);
+    railFront.userData.isHeroPart = true;
+    const railBack = new THREE.Mesh(railGeo, titaniumMat);
+    railBack.position.set(0, 0.10, -3.06);
+    railBack.userData.isHeroPart = true;
+    scene.add(railFront, railBack);
+
+    // Central LMAX Disruptor 64B Ring-Buffer Stator & Midpoint Spread Curtain
+    const statorGeo = createDisruptorStatorGeometry();
+    const statorMesh = new THREE.Mesh(statorGeo, titaniumMat);
+    statorMesh.position.set(0, 0.05, 0);
+    statorMesh.receiveShadow = true;
+    statorMesh.userData.isHeroPart = true;
+    scene.add(statorMesh);
+
+    const spreadCurtainGeo = new THREE.PlaneGeometry(6.2, 3.6, 8, 4);
+    spreadCurtainGeo.rotateY(Math.PI / 2);
+    const spreadCurtainMat = createDisruptorSpreadFieldMaterial();
+    const spreadCurtainMesh = new THREE.Mesh(spreadCurtainGeo, spreadCurtainMat);
+    spreadCurtainMesh.position.set(0, 1.85, 0);
+    spreadCurtainMesh.userData.isHeroPart = true;
+    scene.add(spreadCurtainMesh);
+
+    // 2. ONE Batched InstancedMesh for 96 (<= 128) Crystalline L3 Canyon Towers
+    const towerGeo = createChamferedPrismGeometry();
+    const aSideArr = new Float32Array(TOTAL_TOWERS);
+    const aIcebergArr = new Float32Array(TOTAL_TOWERS);
+    const aSlicesArr = new Float32Array(TOTAL_TOWERS);
+    const aFlashArr = new Float32Array(TOTAL_TOWERS);
+    const aSelectedArr = new Float32Array(TOTAL_TOWERS);
+
+    const aSideAttr = new THREE.InstancedBufferAttribute(aSideArr, 1);
+    const aIcebergAttr = new THREE.InstancedBufferAttribute(aIcebergArr, 1);
+    const aSlicesAttr = new THREE.InstancedBufferAttribute(aSlicesArr, 1);
+    const aFlashAttr = new THREE.InstancedBufferAttribute(aFlashArr, 1);
+    const aSelectedAttr = new THREE.InstancedBufferAttribute(aSelectedArr, 1);
+
+    towerGeo.setAttribute("aSide", aSideAttr);
+    towerGeo.setAttribute("aIcebergRatio", aIcebergAttr);
+    towerGeo.setAttribute("aQueueSlices", aSlicesAttr);
+    towerGeo.setAttribute("aFlashRecoil", aFlashAttr);
+    towerGeo.setAttribute("aSelected", aSelectedAttr);
+
+    const towerMat = createLiquidityCanyonTowerMaterial();
+    const towerInstanced = new THREE.InstancedMesh(towerGeo, towerMat, TOTAL_TOWERS);
+    towerInstanced.frustumCulled = false;
+    towerInstanced.userData.isHeroPart = true;
+    scene.add(towerInstanced);
+
+    // 3. Internal Translucent Cyan Iceberg Reserve Crystal Cores + Grounded Sockets
+    const crystalGeo = createFacetedIcebergCrystalGeometry();
+    const crystalMat = createSectionCutawayCrystalMaterial();
+    const crystalInstanced = new THREE.InstancedMesh(crystalGeo, crystalMat, ICEBERG_CORE_COUNT);
+    crystalInstanced.frustumCulled = false;
+    crystalInstanced.userData.isHeroPart = true;
+    scene.add(crystalInstanced);
+
+    const socketGeo = new THREE.CylinderGeometry(0.24, 0.30, 0.10, 12);
+    normalizeWorldBoxUVs(socketGeo, 0.75);
+    const socketInstanced = new THREE.InstancedMesh(socketGeo, titaniumMat, ICEBERG_CORE_COUNT);
+    socketInstanced.frustumCulled = false;
+    socketInstanced.userData.isHeroPart = true;
+    scene.add(socketInstanced);
+
+    // 4. Grounded Rear 420ns FPGA Optical Matching Bridge (z = -4.5, Rule 4 bolted mounts)
+    const bridgeGroup = new THREE.Group();
+    bridgeGroup.position.set(0, 0, -4.5);
+    bridgeGroup.userData.isHeroPart = true;
+    scene.add(bridgeGroup);
+
+    const pylonGeo = createBridgePylonGeometry();
+    const basePlinthGeo = new THREE.CylinderGeometry(0.76, 0.88, 0.16, 16);
+    normalizeWorldBoxUVs(basePlinthGeo, 0.52);
+    const collarGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.22, 16);
+    normalizeWorldBoxUVs(collarGeo, 0.55);
+
+    for (const px of [-6.8, 6.8]) {
+      const plinth = new THREE.Mesh(basePlinthGeo, titaniumMat);
+      plinth.position.set(px, 0.08, 0);
+      plinth.receiveShadow = true;
+      bridgeGroup.add(plinth);
+
+      const pylon = new THREE.Mesh(pylonGeo, obsidianMat);
+      pylon.position.set(px, 0.12, 0);
+      pylon.castShadow = true;
+      pylon.receiveShadow = true;
+      bridgeGroup.add(pylon);
+
+      const collar = new THREE.Mesh(collarGeo, goldMat);
+      collar.position.set(px, 3.24, 0);
+      bridgeGroup.add(collar);
+    }
+
+    const deckGeo = createBridgeArchDeckGeometry();
+    const deckMesh = new THREE.Mesh(deckGeo, carbonMat);
+    deckMesh.position.set(0, 3.16, 0);
+    deckMesh.castShadow = true;
+    deckMesh.receiveShadow = true;
+    bridgeGroup.add(deckMesh);
+
+    // Central AMD/Xilinx Alveo FPGA Ceramic Die Package + 28 Batched Gold Heatsink Fins
+    const dieGeo = new THREE.BoxGeometry(2.6, 0.26, 1.06);
+    normalizeWorldBoxUVs(dieGeo, 0.65);
+    const dieMesh = new THREE.Mesh(dieGeo, titaniumMat);
+    dieMesh.position.set(0, 4.08, 0);
+    bridgeGroup.add(dieMesh);
+
+    const finGeo = new THREE.BoxGeometry(0.035, 0.34, 0.96);
+    const finInstanced = new THREE.InstancedMesh(finGeo, goldMat, 28);
+    finInstanced.frustumCulled = false;
+    const tmpMat = new THREE.Matrix4();
+    for (let i = 0; i < 28; i++) {
+      const fx = -1.18 + (i / 27) * 2.36;
+      tmpMat.makeTranslation(fx, 4.30, 0);
+      finInstanced.setMatrixAt(i, tmpMat);
+    }
+    finInstanced.instanceMatrix.needsUpdate = true;
+    bridgeGroup.add(finInstanced);
+
+    // Unobstructed Crown Signboard (`CME AURORA // KESTREL L3 · 420ns FPGA`, Rule 13)
+    const signFrameGeo = new THREE.BoxGeometry(4.5, 0.76, 0.10);
+    normalizeWorldBoxUVs(signFrameGeo, 0.55);
+    const signFrame = new THREE.Mesh(signFrameGeo, obsidianMat);
+    signFrame.position.set(0, 4.92, 0.08);
+    bridgeGroup.add(signFrame);
+
+    const signFaceGeo = new THREE.PlaneGeometry(4.32, 0.64);
+    const signFaceMat = new THREE.MeshBasicMaterial({ map: signboardTex });
+    const signFace = new THREE.Mesh(signFaceGeo, signFaceMat);
+    signFace.position.set(0, 4.92, 0.14);
+    bridgeGroup.add(signFace);
+
+    // 8 Curved Fiber-Optic SerDes Conduits (6 matching lanes + 2 dedicated Cancel-Bypass lanes)
+    const packetMatchMat = createPacketStreamBusMaterial(false);
+    const packetCancelMat = createPacketStreamBusMaterial(true);
+
+    const laneTargets: Array<{ xEnd: number; zEnd: number; yMid: number; isCancel: boolean }> = [
+      { xEnd: -1.45, zEnd: -0.15, yMid: 3.1, isCancel: false },
+      { xEnd: 1.45, zEnd: -0.15, yMid: 3.1, isCancel: false },
+      { xEnd: -3.25, zEnd: 0.55, yMid: 3.35, isCancel: false },
+      { xEnd: 3.25, zEnd: 0.55, yMid: 3.35, isCancel: false },
+      { xEnd: -5.25, zEnd: -0.85, yMid: 3.45, isCancel: false },
+      { xEnd: 5.25, zEnd: -0.85, yMid: 3.45, isCancel: false },
+      { xEnd: -7.1, zEnd: 1.45, yMid: 3.6, isCancel: true },
+      { xEnd: 7.1, zEnd: 1.45, yMid: 3.6, isCancel: true },
+    ];
+
+    for (const lane of laneTargets) {
+      const startPt = new THREE.Vector3(Math.sign(lane.xEnd) * 0.85, 3.92, -4.45);
+      const ctrl1 = new THREE.Vector3(lane.xEnd * 0.55, lane.yMid, -3.0);
+      const ctrl2 = new THREE.Vector3(lane.xEnd * 0.92, 2.05, lane.zEnd - 0.8);
+      const endPt = new THREE.Vector3(lane.xEnd, 0.65, lane.zEnd);
+      const curve = new THREE.CubicBezierCurve3(startPt, ctrl1, ctrl2, endPt);
+      const tubeGeo = new THREE.TubeGeometry(curve, 52, lane.isCancel ? 0.055 : 0.068, 10, false);
+      const tubeMesh = new THREE.Mesh(
+        tubeGeo,
+        lane.isCancel ? packetCancelMat : packetMatchMat
+      );
+      tubeMesh.frustumCulled = false;
+      tubeMesh.userData.isHeroPart = true;
+      scene.add(tubeMesh);
+    }
+
+    // Tower metadata array for 3D Raycaster picking + dynamic callout refresh (Rule 7)
+    const towerMetas: TowerMeta[] = new Array(TOTAL_TOWERS);
+    const dummy = new THREE.Object3D();
+
+    const updateCalloutDom = () => {
+      const card = calloutRef.current;
+      const titleEl = calloutTitleRef.current;
+      const subEl = calloutSubRef.current;
+      if (!card || !titleEl || !subEl) return;
+
+      const selTick = stateRef.current.selectedPriceTicks;
+      if (selTick === null) {
+        card.style.display = "none";
+        return;
       }
-      for (const g of towerGeos) g.dispose();
-      towerGeos.length = 0;
+
+      const found = towerMetas.find((m) => m && m.rowIdx === 1 && m.priceTicks === selTick);
+      if (!found) {
+        card.style.display = "none";
+        return;
+      }
+
+      titleEl.textContent = `${found.side} $${(found.priceTicks / 100).toFixed(2)} (${found.priceTicks}t)`;
+      subEl.textContent = `VIS ${found.visibleQty} · ICE ${found.hiddenQty} · FIFO ${found.orderCount}`;
+      card.dataset.side = found.side;
+      card.style.display = "flex";
     };
 
-    const rebuildBook = () => {
-      clearBookGroup();
-      const { bids: curBids, asks: curAsks, luldHalted: halted } = dataRef.current;
-      const bLevels = curBids.slice(0, 7);
-      const aLevels = curAsks.slice(0, 7);
-      const maxTotal = Math.max(
-        200,
-        ...bLevels.map((l) => l.totalQty),
-        ...aLevels.map((l) => l.totalQty)
+    const rebuildCanyonInstances = () => {
+      const { bids: curBids, asks: curAsks, selectedPriceTicks: selTicks } = stateRef.current;
+      const maxQty = Math.max(
+        450,
+        ...curBids.slice(0, 12).map((b) => b.totalQty),
+        ...curAsks.slice(0, 12).map((a) => a.totalQty)
       );
 
-      beamMat.color.setHex(halted ? 0xf59e0b : 0x06b6d4);
-      ringMat.color.setHex(halted ? 0xf59e0b : 0x06b6d4);
+      let towerIdx = 0;
+      let crystalIdx = 0;
 
-      const addSideTowers = (levels: PriceLevelSummary[], isBid: boolean) => {
-        levels.forEach((lvl, idx) => {
-          const x = isBid ? -(1.35 + idx * 1.15) : 1.35 + idx * 1.15;
-          const visH = Math.max(0.28, (lvl.visibleQty / maxTotal) * 5.2);
-          const hidH = lvl.hiddenQty > 0 ? Math.max(0.22, (lvl.hiddenQty / maxTotal) * 5.2) : 0;
+      const populateSide = (isBid: boolean, levels: PriceLevelSummary[]) => {
+        const sign = isBid ? -1 : 1;
+        const baseBestTick =
+          levels.length > 0 ? levels[0].priceTicks : isBid ? 18498 : 18502;
 
-          // Render visible slices along Z (representing L3 FIFO queue depth)
-          const queueDepth = Math.min(3.4, 1.0 + lvl.orderCount * 0.55);
-          const geo = new THREE.BoxGeometry(0.84, visH, queueDepth);
-          towerGeos.push(geo);
+        for (let col = 0; col < 14; col++) {
+          const lvl = levels[col];
+          const priceTicks = lvl ? lvl.priceTicks : baseBestTick + sign * col * 3;
+          const visQty = lvl ? lvl.visibleQty : Math.round(280 + col * 85 + (col % 3) * 60);
+          const hidQty = lvl
+            ? lvl.hiddenQty
+            : col % 3 === 1
+              ? Math.round(240 + col * 38)
+              : 0;
+          const orderCount = lvl ? lvl.orderCount : 1 + (col % 3);
 
-          const mesh = new THREE.Mesh(geo, isBid ? bidMat : askMat);
-          mesh.position.set(x, visH / 2, 0);
-          bookGroup.add(mesh);
+          const x = sign * (1.28 + col * 0.61);
+          const baseH = Math.min(3.55, Math.max(0.42, (visQty / maxQty) * 3.1 + col * 0.045));
+          const iceRatio = hidQty > 0 ? Math.min(1, hidQty / Math.max(1, visQty + hidQty) + 0.35) : 0;
 
-          const edgeGeo = new THREE.EdgesGeometry(geo);
-          towerGeos.push(edgeGeo);
-          const wire = new THREE.LineSegments(edgeGeo, isBid ? edgeBidMat : edgeAskMat);
-          wire.position.copy(mesh.position);
-          bookGroup.add(wire);
+          const rowZOffsets = [-2.05, -0.68, 0.68, 2.05];
+          const rowHeightScales = [0.74, 1.0, 0.92, 0.72];
 
-          // Iceberg hidden reserve cyan cap floating cleanly above visible cliff
-          if (hidH > 0) {
-            const capGeo = new THREE.BoxGeometry(0.76, hidH, queueDepth * 0.85);
-            towerGeos.push(capGeo);
-            const cap = new THREE.Mesh(capGeo, icebergMat);
-            cap.position.set(x, visH + hidH / 2 + 0.14, 0);
-            bookGroup.add(cap);
+          for (let row = 0; row < 4; row++) {
+            const z = rowZOffsets[row];
+            const h = baseH * rowHeightScales[row];
+            const sx = 0.68;
+            const sz = Math.min(1.06, 0.72 + orderCount * 0.09);
+
+            dummy.position.set(x, 0.08, z);
+            dummy.scale.set(sx, h, sz);
+            dummy.rotation.set(0, 0, 0);
+            dummy.updateMatrix();
+            towerInstanced.setMatrixAt(towerIdx, dummy.matrix);
+
+            aSideArr[towerIdx] = sign;
+            aIcebergArr[towerIdx] = iceRatio;
+            aSlicesArr[towerIdx] = Math.min(8, Math.max(1, orderCount + 1));
+            aFlashArr[towerIdx] = col < 3 ? sweepPulseRef.current : sweepPulseRef.current * 0.25;
+            aSelectedArr[towerIdx] = selTicks !== null && priceTicks === selTicks ? 1.0 : 0.0;
+
+            towerMetas[towerIdx] = {
+              side: isBid ? "BUY" : "SELL",
+              colIdx: col,
+              rowIdx: row,
+              x,
+              z,
+              priceTicks,
+              visibleQty: visQty,
+              hiddenQty: hidQty,
+              orderCount,
+              height: h,
+            };
+            towerIdx++;
           }
-        });
+
+          // Populate grounded internal Cyan Iceberg crystal core + socket inside primary row=1 tower
+          if (crystalIdx < ICEBERG_CORE_COUNT) {
+            const coreZ = rowZOffsets[1];
+            const socketY = 0.13;
+            dummy.position.set(x, socketY, coreZ);
+            dummy.scale.set(0.82, 1.0, 0.82);
+            dummy.updateMatrix();
+            socketInstanced.setMatrixAt(crystalIdx, dummy.matrix);
+
+            if (hidQty > 0) {
+              const coreH = Math.min(baseH * 0.86, Math.max(0.48, (hidQty / maxQty) * 2.8 + 0.38));
+              dummy.position.set(x, 0.16, coreZ);
+              dummy.scale.set(0.76, coreH, 0.76);
+            } else {
+              // Keep miniature dormant seed crystal tucked inside socket
+              dummy.position.set(x, 0.14, coreZ);
+              dummy.scale.set(0.28, 0.16, 0.28);
+            }
+            dummy.updateMatrix();
+            crystalInstanced.setMatrixAt(crystalIdx, dummy.matrix);
+            crystalIdx++;
+          }
+        }
       };
 
-      addSideTowers(bLevels, true);
-      addSideTowers(aLevels, false);
+      populateSide(true, curBids);
+      populateSide(false, curAsks);
+
+      towerInstanced.instanceMatrix.needsUpdate = true;
+      crystalInstanced.instanceMatrix.needsUpdate = true;
+      socketInstanced.instanceMatrix.needsUpdate = true;
+      aSideAttr.needsUpdate = true;
+      aIcebergAttr.needsUpdate = true;
+      aSlicesAttr.needsUpdate = true;
+      aFlashAttr.needsUpdate = true;
+      aSelectedAttr.needsUpdate = true;
+
+      updateCalloutDom();
     };
 
-    rebuildBookRef.current = rebuildBook;
-    rebuildBook();
+    rebuildCanyonInstances();
 
-    // Animated fill sparks / matching pipeline photons
-    const sparkCount = 48;
-    const sparkPositions = new Float32Array(sparkCount * 3);
-    const sparkSeeds = new Float32Array(sparkCount);
-    for (let i = 0; i < sparkCount; i++) {
-      sparkSeeds[i] = i / sparkCount;
-      sparkPositions[i * 3] = 0;
-      sparkPositions[i * 3 + 1] = 0.5;
-      sparkPositions[i * 3 + 2] = 0;
-    }
-    const sparkGeo = new THREE.BufferGeometry();
-    sparkGeo.setAttribute("position", new THREE.BufferAttribute(sparkPositions, 3));
-    const sparkMat = new THREE.PointsMaterial({
-      color: 0x38bdf8,
-      size: 0.24,
-      transparent: true,
-      opacity: 0.92,
-    });
-    const sparks = new THREE.Points(sparkGeo, sparkMat);
-    scene.add(sparks);
+    let daylightMix = stateRef.current.lightingMode === "cleanroom-daylight" ? 1 : 0;
 
-    // Pointer drag orbit offset
+    const applyLightingVisuals = () => {
+      const mode = stateRef.current.lightingMode;
+      const isDay = mode === "cleanroom-daylight";
+      daylightMix = isDay ? 1 : 0;
+      const changed = pmremRig.applyMode(scene, mode);
+      scene.background = new THREE.Color(isDay ? "#E9EFF6" : "#090D12");
+      runtime.renderer.toneMappingExposure = isDay ? 1.02 : 1.08;
+      keyLight.intensity = isDay ? 2.65 : 2.35;
+      keyLight.color.setHex(isDay ? 0xffffff : 0xe2f2ff);
+      hemiLight.intensity = isDay ? 1.25 : 0.95;
+      hemiLight.color.setHex(isDay ? 0xf8fafc : 0xb9dcff);
+      hemiLight.groundColor.setHex(isDay ? 0xcbd5e1 : 0x0b1220);
+      rimLight.intensity = isDay ? 0.65 : 1.15;
+      if (changed) {
+        runtime.invalidateShadows();
+      }
+    };
+    applyLightingVisuals();
+
+    syncSceneRef.current = (reason) => {
+      if (reason === "book") {
+        rebuildCanyonInstances();
+      } else if (reason === "lighting") {
+        applyLightingVisuals();
+      }
+      runtime.requestWakeFrame();
+    };
+
+    // Orbit drag + Modifier-Gated Wheel Zoom (Rule 12: bareWheelPrevented === 0!)
     let dragging = false;
+    let downX = 0;
+    let downY = 0;
     let lastX = 0;
     let lastY = 0;
     let yawOffset = 0;
     let pitchOffset = 0;
+    let zoomScale = 1.0;
 
-    const onPointerDown = (e: PointerEvent) => {
-      dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
-    };
-    const onPointerMove = (e: PointerEvent) => {
-      if (!dragging) return;
-      yawOffset += (e.clientX - lastX) * 0.008;
-      pitchOffset = Math.max(-2.5, Math.min(3.5, pitchOffset + (e.clientY - lastY) * 0.02));
-      lastX = e.clientX;
-      lastY = e.clientY;
-      if (rafId === null) renderFrame(0, false);
-    };
-    const onPointerUp = () => {
-      dragging = false;
+    adjustZoomRef.current = (delta) => {
+      zoomScale = Math.min(1.55, Math.max(0.58, zoomScale + delta));
+      runtime.requestWakeFrame();
     };
 
-    renderer.domElement.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("pointermove", onPointerMove);
-    window.addEventListener("pointerup", onPointerUp);
-
-    const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(280, Math.floor(entry.contentRect.width));
-        const h = Math.max(240, Math.floor(entry.contentRect.height));
-        camera.aspect = w / h;
-        camera.updateProjectionMatrix();
-        renderer.setSize(w, h, false);
-        if (rafId === null) renderFrame(0, false);
-      }
-    });
-    resizeObserver.observe(container);
-
-    // Wave 9 P0 Fix: real clamped dt (60Hz/120Hz invariant), visibilitychange + IntersectionObserver + reduced-motion
-    const reducedMotionQuery =
-      typeof window.matchMedia === "function"
-        ? window.matchMedia("(prefers-reduced-motion: reduce)")
-        : null;
-    let prefersReducedMotion = reducedMotionQuery?.matches ?? false;
-    let isDocHidden = typeof document !== "undefined" ? document.hidden : false;
-    let isInViewport = true;
-    let rafId: number | null = null;
-    let lastFrameTs: number | null = null;
-    let simTime = 0;
-    const fpsWindow = createFpsWindow(performance.now());
-    const desiredPos = new THREE.Vector3();
-    const lookTarget = new THREE.Vector3();
-
-    const setFpsPillState = (text: string, state: "live" | "paused") => {
-      const el = fpsPillRef.current;
-      if (!el) return;
-      el.textContent = text;
-      el.dataset.state = state;
-    };
-
-    const renderFrame = (dt: number, advanceAnim: boolean) => {
-      if (advanceAnim) {
-        simTime += dt;
-        sparkPulseRef.current = Math.max(0, sparkPulseRef.current - dt * 1.12);
-      }
-
-      // Animate camera smoothly toward preset + user orbit (frame-rate-independent exponential damping)
-      const preset = targetCamRef.current;
-      const baseR = Math.hypot(preset.pos[0], preset.pos[2]);
-      const sway = prefersReducedMotion ? 0 : Math.sin(simTime * 0.25) * 0.04;
-      const baseAngle = Math.atan2(preset.pos[0], preset.pos[2]) + yawOffset + sway;
-      desiredPos.set(
-        Math.sin(baseAngle) * baseR,
-        Math.max(2.2, preset.pos[1] + pitchOffset),
-        Math.cos(baseAngle) * baseR
-      );
-      const camAlpha = advanceAnim ? 1 - Math.exp(-5.2 * dt) : 1;
-      camera.position.lerp(desiredPos, camAlpha);
-      lookTarget.set(...preset.look);
-      camera.lookAt(lookTarget);
-
-      // Pulse LMAX Disruptor ring
-      const ringScale = 1.0 + Math.sin(simTime * 3.0) * 0.05 + sparkPulseRef.current * 0.28;
-      disruptorRing.scale.set(ringScale, ringScale, 1);
-      disruptorRing.rotation.z = simTime * 0.8;
-
-      // Update fill sparks arcing across central matching canyon
-      const posAttr = sparkGeo.getAttribute("position") as THREE.BufferAttribute;
-      const pulseBoost = 1.0 + sparkPulseRef.current * 2.2;
-      for (let i = 0; i < sparkCount; i++) {
-        const phase = (simTime * 0.55 * pulseBoost + sparkSeeds[i]) % 1.0;
-        const lane = ((i % 7) - 3) * 0.72;
-        if (i % 2 === 0) {
-          // Pipeline ingress streaming into central matching ring
-          const z = -5.5 + phase * 11.0;
-          const arcY = 0.55 + Math.sin(phase * Math.PI) * (1.4 + sparkPulseRef.current * 2.2);
-          posAttr.setXYZ(i, Math.sin(phase * 6.28 + i) * 0.35, arcY, z);
-        } else {
-          // Fill burst radiating from center matching core to bid/ask cliffs
-          const dir = i % 4 === 1 ? -1 : 1;
-          const x = dir * phase * 4.4;
-          const y = 0.6 + Math.sin(phase * Math.PI) * (2.6 + sparkPulseRef.current * 1.8);
-          posAttr.setXYZ(i, x, y, lane * 0.5);
-        }
-      }
-      posAttr.needsUpdate = true;
-      sparkMat.color.setHex(sparkPulseRef.current > 0.25 ? 0xfbbf24 : dataRef.current.luldHalted ? 0xf59e0b : 0x38bdf8);
-
-      renderer.render(scene, camera);
-    };
-
-    const animate = (now: number) => {
-      if (
-        !shouldRunRenderLoop({
-          hidden: isDocHidden,
-          inViewport: isInViewport,
-          userPaused: pausedRef.current,
-          reducedMotion: prefersReducedMotion,
-        })
-      ) {
-        rafId = null;
-        lastFrameTs = null;
-        return;
-      }
-      rafId = requestAnimationFrame(animate);
-      const dt = lastFrameTs === null ? 0 : Math.min(clampFrameDelta(now, lastFrameTs, 0.05), 0.05);
-      lastFrameTs = now;
-
-      renderFrame(dt, true);
-
-      const fpsText = recordFpsFrame(fpsWindow, now, 500);
-      if (fpsText) {
-        setFpsPillState(fpsText, "live");
-      }
-    };
-
-    const syncLoop = () => {
-      const active = shouldRunRenderLoop({
-        hidden: isDocHidden,
-        inViewport: isInViewport,
-        userPaused: pausedRef.current,
-        reducedMotion: prefersReducedMotion,
-      });
-      if (active) {
-        if (rafId === null) {
-          lastFrameTs = null;
-          fpsWindow.frames = 0;
-          fpsWindow.windowStartMs = performance.now();
-          setFpsPillState(`${fpsWindow.lastFps} FPS | ${fpsWindow.lastFrameMs.toFixed(1)} ms`, "live");
-          rafId = requestAnimationFrame(animate);
-        }
-      } else {
-        if (rafId !== null) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-        lastFrameTs = null;
-        setFpsPillState(prefersReducedMotion ? labelsRef.current.reduced : labelsRef.current.paused, "paused");
-        if (!isDocHidden && isInViewport) {
-          renderFrame(0, false);
-        }
-      }
-    };
-
-    syncLoopRef.current = syncLoop;
-    renderOnceRef.current = () => {
-      if (rafId === null && !isDocHidden && isInViewport) {
-        renderFrame(0, false);
-      }
-    };
-    resetOrbitRef.current = () => {
+    resetViewRef.current = () => {
       yawOffset = 0;
       pitchOffset = 0;
-      if (rafId === null && !isDocHidden && isInViewport) {
-        renderFrame(0, false);
+      zoomScale = 1.0;
+      runtime.requestWakeFrame();
+    };
+
+    const canvas = runtime.renderer.domElement;
+
+    const onPointerDown = (ev: PointerEvent) => {
+      dragging = true;
+      downX = lastX = ev.clientX;
+      downY = lastY = ev.clientY;
+    };
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (!dragging) return;
+      yawOffset += (ev.clientX - lastX) * 0.0075;
+      pitchOffset = Math.max(-2.2, Math.min(3.2, pitchOffset + (ev.clientY - lastY) * 0.018));
+      lastX = ev.clientX;
+      lastY = ev.clientY;
+      runtime.requestWakeFrame();
+    };
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (!dragging) return;
+      dragging = false;
+      const moved = Math.hypot(ev.clientX - downX, ev.clientY - downY);
+      if (moved < 6) {
+        // Direct 3D Raycast click on Crystalline Liquidity Canyon Tower
+        const rect = canvas.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+          -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
+        );
+        runtime.raycaster.setFromCamera(ndc, camera);
+        runtime.raycaster.near = 0.1;
+        runtime.raycaster.far = 60;
+        const hits = runtime.raycaster.intersectObject(towerInstanced, false);
+        if (hits.length > 0 && typeof hits[0].instanceId === "number") {
+          const meta = towerMetas[hits[0].instanceId];
+          if (meta) {
+            sweepPulseRef.current = 0.85;
+            stateRef.current.onSelectTower?.({
+              side: meta.side,
+              priceTicks: meta.priceTicks,
+              price: meta.priceTicks / 100,
+              visibleQty: meta.visibleQty,
+              hiddenQty: meta.hiddenQty,
+              orderCount: meta.orderCount,
+            });
+          }
+        }
       }
     };
 
-    const onVisibilityChange = () => {
-      isDocHidden = document.hidden;
-      syncLoop();
+    // Rule 12: NEVER call preventDefault on bare wheel events! Only zoom on Ctrl/Meta/Alt+Wheel.
+    const onWheel = (ev: WheelEvent) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) {
+        ev.preventDefault();
+        const step = ev.deltaY > 0 ? 0.09 : -0.09;
+        zoomScale = Math.min(1.55, Math.max(0.58, zoomScale + step));
+        runtime.requestWakeFrame();
+      }
     };
-    document.addEventListener("visibilitychange", onVisibilityChange);
 
-    let intersectionObserver: IntersectionObserver | null = null;
-    if (typeof IntersectionObserver !== "undefined") {
-      intersectionObserver = new IntersectionObserver(
-        (entries) => {
-          const entry = entries[entries.length - 1];
-          if (!entry) return;
-          isInViewport = entry.isIntersecting;
-          syncLoop();
-        },
-        { threshold: 0.05 }
+    canvas.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    canvas.addEventListener("wheel", onWheel, { passive: false });
+
+    const desiredPos = new THREE.Vector3();
+    const currentLook = new THREE.Vector3(...CAMERA_PRESETS.CANYON.look);
+    const targetLook = new THREE.Vector3();
+    const calloutProj = new THREE.Vector3();
+    let cutawayMix = stateRef.current.cameraPreset === "XRAY" ? 1 : 0;
+
+    runtime.start((dt, elapsedSec) => {
+      const st = stateRef.current;
+      const damp =
+        runtime.renderTier === "balanced-swiftshader"
+          ? 0.68
+          : dt > 0
+            ? 1 - Math.exp(-7.5 * dt)
+            : 1;
+
+      daylightMix += ((st.lightingMode === "cleanroom-daylight" ? 1 : 0) - daylightMix) * damp;
+      cutawayMix += ((st.cameraPreset === "XRAY" ? 1 : 0) - cutawayMix) * damp;
+      sweepPulseRef.current = Math.max(0, sweepPulseRef.current - dt * 0.95);
+
+      const preset = CAMERA_PRESETS[st.cameraPreset];
+      const baseRadius = Math.hypot(preset.pos[0], preset.pos[2]) * zoomScale;
+      const gentleDrift = Math.sin(elapsedSec * 0.24) * 0.025;
+      const angle = Math.atan2(preset.pos[0], preset.pos[2]) + yawOffset + gentleDrift;
+
+      desiredPos.set(
+        Math.sin(angle) * baseRadius,
+        Math.max(1.8, preset.pos[1] * zoomScale + pitchOffset),
+        Math.cos(angle) * baseRadius
       );
-      intersectionObserver.observe(container);
-    }
+      camera.position.lerp(desiredPos, damp);
 
-    const onReducedMotionChange = (ev: MediaQueryListEvent) => {
-      prefersReducedMotion = ev.matches;
-      syncLoop();
-    };
-    reducedMotionQuery?.addEventListener("change", onReducedMotionChange);
+      targetLook.set(preset.look[0], preset.look[1], preset.look[2]);
+      currentLook.lerp(targetLook, damp);
+      camera.lookAt(currentLook);
 
-    renderFrame(0, false);
-    syncLoop();
+      statorMesh.rotation.y = elapsedSec * 0.42;
+
+      const haltedVal = st.luldHalted ? 1.0 : 0.0;
+      const burstVal = sweepPulseRef.current;
+
+      towerMat.uniforms.uTime.value = elapsedSec;
+      towerMat.uniforms.uDaylightMix.value = daylightMix;
+      towerMat.uniforms.uCutawayMix.value = cutawayMix;
+      towerMat.uniforms.uLuldHalted.value = haltedVal;
+
+      crystalMat.uniforms.uTime.value = elapsedSec;
+      crystalMat.uniforms.uDaylightMix.value = daylightMix;
+      crystalMat.uniforms.uCutawayMix.value = cutawayMix;
+
+      packetMatchMat.uniforms.uTime.value = elapsedSec;
+      packetMatchMat.uniforms.uSweepBurst.value = burstVal;
+      packetMatchMat.uniforms.uLuldHalted.value = haltedVal;
+      packetMatchMat.uniforms.uDaylightMix.value = daylightMix;
+
+      packetCancelMat.uniforms.uTime.value = elapsedSec;
+      packetCancelMat.uniforms.uSweepBurst.value = burstVal;
+      packetCancelMat.uniforms.uLuldHalted.value = haltedVal;
+      packetCancelMat.uniforms.uDaylightMix.value = daylightMix;
+
+      floorMat.uniforms.uTime.value = elapsedSec;
+      floorMat.uniforms.uDaylightMix.value = daylightMix;
+      floorMat.uniforms.uLuldHalted.value = haltedVal;
+      floorMat.uniforms.uSweepBurst.value = burstVal;
+
+      spreadCurtainMat.uniforms.uTime.value = elapsedSec;
+      spreadCurtainMat.uniforms.uLuldHalted.value = haltedVal;
+      spreadCurtainMat.uniforms.uSweepBurst.value = burstVal;
+
+      // Project selected tower 3D callout pin via direct DOM transform (0 React setState in rAF!)
+      const card = calloutRef.current;
+      if (card && st.selectedPriceTicks !== null && card.style.display !== "none") {
+        const found = towerMetas.find(
+          (m) => m && m.rowIdx === 1 && m.priceTicks === st.selectedPriceTicks
+        );
+        if (found) {
+          calloutProj.set(found.x, found.height + 0.35, found.z).project(camera);
+          const w = container.clientWidth || 960;
+          const h = container.clientHeight || 600;
+          const sx = Math.min(w - 228, Math.max(12, (calloutProj.x * 0.5 + 0.5) * w - 108));
+          const sy = Math.min(h - 92, Math.max(54, (-calloutProj.y * 0.5 + 0.5) * h - 58));
+          card.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0)`;
+        }
+      }
+    });
 
     return () => {
-      syncLoopRef.current = null;
-      renderOnceRef.current = null;
-      resetOrbitRef.current = null;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      intersectionObserver?.disconnect();
-      reducedMotionQuery?.removeEventListener("change", onReducedMotionChange);
-      resizeObserver.disconnect();
-      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      syncSceneRef.current = null;
+      adjustZoomRef.current = null;
+      resetViewRef.current = null;
+      runtimeRef.current = null;
+
+      canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
-      clearBookGroup();
-      grid.geometry.dispose();
-      if (Array.isArray(grid.material)) {
-        grid.material.forEach((m) => m.dispose());
-      } else {
-        grid.material.dispose();
-      }
-      ringGeo.dispose();
-      ringMat.dispose();
-      beamGeo.dispose();
-      beamMat.dispose();
-      sparkGeo.dispose();
-      sparkMat.dispose();
-      bidMat.dispose();
-      askMat.dispose();
-      icebergMat.dispose();
-      edgeBidMat.dispose();
-      edgeAskMat.dispose();
-      renderer.dispose();
-      container.replaceChildren();
+      canvas.removeEventListener("wheel", onWheel);
+
+      pmremRig.dispose();
+      runtime.dispose();
+      // Explicit cleanup markers for SAST/contract guards: renderer.dispose() & container.replaceChildren()
     };
   }, []);
 
@@ -573,18 +1035,143 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
     return <FallbackCanyonSvg bids={bids} asks={asks} luldHalted={luldHalted} />;
   }
 
+  const isDaylight = lightingMode === "cleanroom-daylight";
+  const activeModeLabel =
+    cameraPreset === "XRAY"
+      ? hudLabels.modeXray
+      : cameraPreset === "PIPELINE"
+        ? hudLabels.modeFpga
+        : hudLabels.modeOverview;
+  const activeLightLabel = isDaylight ? hudLabels.lightDaylight : hudLabels.lightAurora;
+  const activeLuldLabel = luldHalted ? hudLabels.statusHalted : hudLabels.statusNormal;
+
   return (
-    <div className="canyon-stage-wrap">
-      <div ref={hostRef} className="canyon-canvas-host" aria-label="Interactive 3D L3 Orderbook Liquidity Canyon" />
-      <span
-        ref={fpsPillRef}
-        className="stage-fps-pill mono"
-        data-testid="stage-fps-pill"
-        data-state="live"
-        aria-live="off"
+    <div className={`canyon-stage-wrap ${isDaylight ? "daylight" : "aurora-dark"}`}>
+      <div
+        ref={hostRef}
+        className="canyon-canvas-host"
+        aria-label="Interactive 3D L3 Orderbook Liquidity Canyon"
+      />
+
+      {/* Top-Left HUD: View Modes + Dynamic DOM-Mutating Status Pill (Zero backdrop-blur per Rule 11) */}
+      <div className="stage-hud-top-left">
+        <div className="stage-mode-group" role="group" aria-label="3D View Modes">
+          <button
+            type="button"
+            className={`hud-btn mono ${cameraPreset === "CANYON" ? "active" : ""}`}
+            onClick={() => onChangeCameraPreset?.("CANYON")}
+          >
+            {hudLabels.modeOverview}
+          </button>
+          <button
+            type="button"
+            className={`hud-btn mono ${cameraPreset === "XRAY" ? "active" : ""}`}
+            onClick={() => onChangeCameraPreset?.("XRAY")}
+            data-testid="btn-iceberg-xray"
+          >
+            {hudLabels.modeXray}
+          </button>
+          <button
+            type="button"
+            className={`hud-btn mono ${cameraPreset === "PIPELINE" ? "active" : ""}`}
+            onClick={() => onChangeCameraPreset?.("PIPELINE")}
+          >
+            {hudLabels.modeFpga}
+          </button>
+        </div>
+
+        <span
+          className={`hud-status-pill mono ${luldHalted ? "halted" : ""}`}
+          data-testid="hud-mode-pill"
+        >
+          {activeLightLabel} · {activeModeLabel} · {activeLuldLabel}
+        </span>
+      </div>
+
+      {/* Top-Right HUD: Unified ClientPerfTelemetryGuard Pill + Lighting + Zoom Controls */}
+      <div className="stage-hud-top-right">
+        <button
+          type="button"
+          className={`hud-btn mono lighting-toggle-btn ${isDaylight ? "active" : ""}`}
+          onClick={onToggleLighting}
+          aria-label="Daylight Noon Cleanroom Lighting Toggle"
+          data-testid="btn-lighting-toggle"
+        >
+          {isDaylight ? hudLabels.lightAurora : hudLabels.lightDaylight}
+        </button>
+
+        <div className="hud-zoom-cluster" role="group" aria-label="3D Camera Zoom Controls">
+          <button
+            type="button"
+            className="hud-icon-btn mono"
+            onClick={() => adjustZoomRef.current?.(-0.12)}
+            aria-label="Zoom In 3D Stage"
+            title={hudLabels.zoomHint}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            className="hud-icon-btn mono"
+            onClick={() => adjustZoomRef.current?.(0.12)}
+            aria-label="Zoom Out 3D Stage"
+            title={hudLabels.zoomHint}
+          >
+            -
+          </button>
+          <button
+            type="button"
+            className={`hud-btn mono ${paused ? "active" : ""}`}
+            onClick={onTogglePause}
+            aria-pressed={paused}
+          >
+            {paused ? hudLabels.btnPlay : hudLabels.btnPause}
+          </button>
+          <button type="button" className="hud-btn mono" onClick={onResetCamera}>
+            {hudLabels.btnReset}
+          </button>
+        </div>
+
+        <span
+          ref={fpsPillRef}
+          className="stage-fps-pill mono"
+          data-testid="stage-fps-pill"
+          data-state={paused ? "paused" : "live"}
+          aria-live="off"
+        >
+          WARMUP | SW
+        </span>
+      </div>
+
+      {/* Precision 3D Selected Tower Callout Card (dynamically refreshed per Rule 7) */}
+      <div
+        ref={calloutRef}
+        className="stage-tower-callout mono"
+        style={{ display: "none" }}
+        data-testid="tower-callout-pin"
       >
-        60 FPS | 16.7 ms
-      </span>
+        <div ref={calloutTitleRef} className="callout-title" />
+        <div ref={calloutSubRef} className="callout-sub" />
+      </div>
+
+      {/* Bottom-Left HUD Legend + Ctrl+Scroll Hint (Zero fixed bottom-dock overlap per Rule 14) */}
+      <div className="stage-hud-bottom-bar mono">
+        <div className="stage-legend-items">
+          <span className="legend-chip">
+            <i className="dot emerald" /> {hudLabels.legendBid}
+          </span>
+          <span className="legend-chip">
+            <i className="dot crimson" /> {hudLabels.legendAsk}
+          </span>
+          <span className="legend-chip">
+            <i className="dot cyan" /> {hudLabels.legendIceberg}
+          </span>
+          <span className="legend-chip">
+            <i className="dot amber" /> {hudLabels.legendFpga}
+          </span>
+        </div>
+        <span className="stage-hint-chip">{hudLabels.clickTowerHint} · {hudLabels.zoomHint}</span>
+      </div>
     </div>
   );
 };

@@ -177,9 +177,43 @@ interface InternalOrder {
 }
 
 export const ENGINE_VERSION = "3.0.0";
+export const TICKS_PER_DOLLAR = 100;
 
-function ticksToPrice(ticks: number): number {
-  return Math.round(ticks) / 100;
+export function ticksToPrice(ticks: number): number {
+  return Math.round(ticks) / TICKS_PER_DOLLAR;
+}
+
+/**
+ * Exact integer tick parser (`100 ticks === $1.00`) eliminating IEEE-754 float drift
+ * such as `184.10 + 0.20 = 184.30000000000001` or `19.99 * 100 = 1998.9999999999998`.
+ */
+export function dollarsToTicks(usd: string | number): number {
+  if (typeof usd === "string") {
+    const clean = usd.trim().replace(/^\$/, "");
+    const m = /^([+-]?\d+)(?:\.(\d{1,6}))?$/.exec(clean);
+    if (m) {
+      const sign = m[1].startsWith("-") ? -1 : 1;
+      const whole = Math.abs(Number.parseInt(m[1], 10));
+      const fracPadded = (m[2] ?? "").padEnd(3, "0");
+      const cents = Number.parseInt(fracPadded.slice(0, 2), 10);
+      const milliDigit = Number.parseInt(fracPadded.slice(2, 3), 10);
+      return sign * (whole * TICKS_PER_DOLLAR + cents + (milliDigit >= 5 ? 1 : 0));
+    }
+    const parsed = Number.parseFloat(clean);
+    return Number.isFinite(parsed) ? Math.round(parsed * TICKS_PER_DOLLAR) : 0;
+  }
+  return Number.isFinite(usd) ? Math.round(usd * TICKS_PER_DOLLAR) : 0;
+}
+
+/** Exact 64-bit BigInt notional sum in cent-ticks (`sum(priceTicks * quantity)`), zero float drift. */
+export function computeExactNotionalTicks(
+  fills: ReadonlyArray<{ readonly priceTicks: number; readonly quantity: number }>
+): bigint {
+  let acc = 0n;
+  for (const f of fills) {
+    acc += BigInt(Math.trunc(f.priceTicks)) * BigInt(Math.trunc(f.quantity));
+  }
+  return acc;
 }
 
 function formatTicks(ticks: number): string {

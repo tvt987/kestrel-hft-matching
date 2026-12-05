@@ -886,7 +886,38 @@ public sealed class L3OrderBookEngine
     private static string NormalizeUpper(string? value, string fallback) =>
         string.IsNullOrWhiteSpace(value) ? fallback : value.Trim().ToUpperInvariant();
 
-    private static double TicksToPrice(long ticks) => Math.Round(ticks / 100.0, 2);
+    public const long TicksPerDollar = 100L;
+
+    public static double TicksToPrice(long ticks) => Math.Round(ticks / 100.0, 2);
+
+    public static long DollarsToTicks(string usd)
+    {
+        if (string.IsNullOrWhiteSpace(usd))
+        {
+            return 0L;
+        }
+
+        string clean = usd.Trim().TrimStart('$');
+        if (decimal.TryParse(clean, NumberStyles.Float, CultureInfo.InvariantCulture, out decimal dec))
+        {
+            return (long)Math.Round(dec * TicksPerDollar, MidpointRounding.AwayFromZero);
+        }
+
+        return 0L;
+    }
+
+    public static long ComputeExactNotionalTicks(IEnumerable<TradeExecution> trades)
+    {
+        long acc = 0L;
+        foreach (var t in trades)
+        {
+            checked
+            {
+                acc += t.PriceTicks * t.Quantity;
+            }
+        }
+        return acc;
+    }
 
     private static string FormatTicks(long ticks) =>
         string.Create(CultureInfo.InvariantCulture, $"${ticks / 100.0:F2}");
