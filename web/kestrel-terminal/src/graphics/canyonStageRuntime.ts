@@ -201,6 +201,7 @@ export class CanyonStageRuntime {
   private isDocHidden = false;
   private isInViewport = true;
   private isUserPaused = false;
+  private isExternalBgPaused = false;
   private isReducedMotion = false;
   private isDisposed = false;
 
@@ -328,6 +329,7 @@ export class CanyonStageRuntime {
       !this.isDocHidden &&
       this.isInViewport &&
       !this.isUserPaused &&
+      !this.isExternalBgPaused &&
       !this.isReducedMotion
     );
   }
@@ -558,10 +560,26 @@ export class CanyonStageRuntime {
     this.syncLoop();
   };
 
+  private readonly onPauseBgWebgl = (ev: Event): void => {
+    const detail = (ev as CustomEvent<{ paused?: boolean } | boolean | null>).detail;
+    if (typeof detail === "boolean") {
+      this.isExternalBgPaused = detail;
+    } else if (detail && typeof detail === "object" && typeof detail.paused === "boolean") {
+      this.isExternalBgPaused = detail.paused;
+    } else {
+      this.isExternalBgPaused = !this.isExternalBgPaused;
+    }
+    this.syncLoop();
+  };
+
   private attachObservers(): void {
     if (typeof document !== "undefined") {
       this.isDocHidden = document.hidden;
       document.addEventListener("visibilitychange", this.onVisibilityChange);
+    }
+
+    if (typeof window !== "undefined") {
+      window.addEventListener("tvt:pause-bg-webgl", this.onPauseBgWebgl);
     }
 
     if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
@@ -609,6 +627,9 @@ export class CanyonStageRuntime {
 
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibilityChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("tvt:pause-bg-webgl", this.onPauseBgWebgl);
     }
     this.reducedMotionQuery?.removeEventListener("change", this.onReducedMotionChange);
     this.resizeObserver?.disconnect();

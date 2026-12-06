@@ -17,6 +17,18 @@ import {
   createSectionCutawayCrystalMaterial,
 } from "../graphics/canyonShaders";
 import { CanyonStageRuntime } from "../graphics/canyonStageRuntime";
+import { LivingTradingDeskActors } from "../graphics/livingTradingDeskActors";
+import {
+  TRADING_ACTIVITY_PHASES,
+  advanceTradingDirector,
+  computeChoreographyTargets,
+  createTradingDirectorState,
+  getTradingPhaseDescriptor,
+  selectTradingPhase,
+  toggleTradingAutoCycle,
+  type TradingActivityDirectorState,
+  type TradingActivityPhaseId,
+} from "../engines/tradingActivityDirector";
 
 export type CameraPreset = "CANYON" | "XRAY" | "PIPELINE";
 export type LightingMode = "aurora-dark" | "cleanroom-daylight";
@@ -37,6 +49,7 @@ interface LiquidityCanyon3DProps {
   luldHalted: boolean;
   cameraPreset: CameraPreset;
   lightingMode: LightingMode;
+  locale?: "en" | "vi";
   paused?: boolean;
   resetSignal?: number;
   selectedPriceTicks?: number | null;
@@ -62,6 +75,13 @@ interface LiquidityCanyon3DProps {
     legendIceberg: string;
     legendFpga: string;
     clickTowerHint: string;
+    livingTapeLabel: string;
+    phaseMarketMake: string;
+    phaseSweepBurst: string;
+    phaseKillSwitch: string;
+    phaseSpreadTight: string;
+    autoCycleOn: string;
+    autoCycleOff: string;
   };
 }
 
@@ -69,7 +89,7 @@ const CAMERA_PRESETS: Record<
   CameraPreset,
   { pos: [number, number, number]; look: [number, number, number] }
 > = {
-  CANYON: { pos: [0.35, 6.75, 12.6], look: [0, 1.55, -1.1] },
+  CANYON: { pos: [0.60, 6.70, 13.95], look: [-0.25, 1.35, -0.20] },
   XRAY: { pos: [2.15, 3.25, 6.15], look: [0.15, 1.05, 0.15] },
   PIPELINE: { pos: [-3.85, 4.95, 6.8], look: [0, 2.75, -3.6] },
 };
@@ -306,6 +326,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   luldHalted,
   cameraPreset,
   lightingMode,
+  locale = "en",
   paused = false,
   resetSignal = 0,
   selectedPriceTicks = null,
@@ -322,6 +343,12 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   const calloutTitleRef = useRef<HTMLDivElement | null>(null);
   const calloutSubRef = useRef<HTMLDivElement | null>(null);
   const [webglFailed, setWebglFailed] = useState(false);
+
+  const directorRef = useRef<TradingActivityDirectorState>(
+    createTradingDirectorState("market-make", true)
+  );
+  const [activePhase, setActivePhase] = useState<TradingActivityPhaseId>("market-make");
+  const [autoCycle, setAutoCycle] = useState<boolean>(true);
 
   const stateRef = useRef({
     bids,
@@ -353,6 +380,22 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   const syncSceneRef = useRef<((reason: "book" | "lighting" | "view") => void) | null>(null);
   const adjustZoomRef = useRef<((deltaScale: number) => void) | null>(null);
   const resetViewRef = useRef<(() => void) | null>(null);
+
+  const handleSelectActivityPhase = (phaseId: TradingActivityPhaseId) => {
+    const next = selectTradingPhase(directorRef.current, phaseId, false);
+    directorRef.current = next;
+    setActivePhase(next.phase);
+    setAutoCycle(next.autoCycle);
+    sweepPulseRef.current = phaseId === "sweep-burst" ? 1.0 : phaseId === "spread-tight" ? 0.65 : 0.45;
+    runtimeRef.current?.requestWakeFrame();
+  };
+
+  const handleToggleAutoCycle = () => {
+    const next = toggleTradingAutoCycle(directorRef.current);
+    directorRef.current = next;
+    setAutoCycle(next.autoCycle);
+    runtimeRef.current?.requestWakeFrame();
+  };
 
   useEffect(() => {
     syncSceneRef.current?.("book");
@@ -676,6 +719,15 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       scene.add(tubeMesh);
     }
 
+    // 5. Wave 18 Living World: Head Quantitative Trader, Curved 3-Monitor FPGA Execution Desk,
+    //    Supersonic Bid/Ask Order Projectiles, Golden Trade-Fill Shock Rings, Kill-Switch Shield & Halos
+    const livingActors = new LivingTradingDeskActors(scene, reg, {
+      obsidianMat,
+      titaniumMat,
+      goldMat,
+      carbonMat,
+    });
+
     // Tower metadata array for 3D Raycaster picking + dynamic callout refresh (Rule 7)
     const towerMetas: TowerMeta[] = new Array(TOTAL_TOWERS);
     const dummy = new THREE.Object3D();
@@ -966,8 +1018,19 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
 
       statorMesh.rotation.y = elapsedSec * 0.42;
 
-      const haltedVal = st.luldHalted ? 1.0 : 0.0;
-      const burstVal = sweepPulseRef.current;
+      // Advance pure Wave 18 Trading Activity Director (clamped dt <= 0.05s, React state only on phase change)
+      const prevDirector = directorRef.current;
+      const nextDirector = advanceTradingDirector(prevDirector, dt);
+      directorRef.current = nextDirector;
+      if (nextDirector.phase !== prevDirector.phase) {
+        setActivePhase(nextDirector.phase);
+      }
+
+      const choreography = computeChoreographyTargets(nextDirector.phase, st.luldHalted);
+      livingActors.update(dt, elapsedSec, choreography, daylightMix);
+
+      const haltedVal = st.luldHalted || choreography.killSwitchShieldActive ? 1.0 : 0.0;
+      const burstVal = Math.max(sweepPulseRef.current, choreography.sweepShaderBoost);
 
       towerMat.uniforms.uTime.value = elapsedSec;
       towerMat.uniforms.uDaylightMix.value = daylightMix;
@@ -1044,6 +1107,17 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
         : hudLabels.modeOverview;
   const activeLightLabel = isDaylight ? hudLabels.lightDaylight : hudLabels.lightAurora;
   const activeLuldLabel = luldHalted ? hudLabels.statusHalted : hudLabels.statusNormal;
+  const effectivePhaseId: TradingActivityPhaseId = luldHalted ? "kill-switch" : activePhase;
+  const activePhaseDesc = getTradingPhaseDescriptor(effectivePhaseId);
+  const activePhaseTelemetry =
+    locale === "vi" ? activePhaseDesc.viTelemetry : activePhaseDesc.enTelemetry;
+
+  const phaseButtonLabel = (phaseId: TradingActivityPhaseId): string => {
+    if (phaseId === "market-make") return hudLabels.phaseMarketMake;
+    if (phaseId === "sweep-burst") return hudLabels.phaseSweepBurst;
+    if (phaseId === "kill-switch") return hudLabels.phaseKillSwitch;
+    return hudLabels.phaseSpreadTight;
+  };
 
   return (
     <div className={`canyon-stage-wrap ${isDaylight ? "daylight" : "aurora-dark"}`}>
@@ -1154,23 +1228,80 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
         <div ref={calloutSubRef} className="callout-sub" />
       </div>
 
-      {/* Bottom-Left HUD Legend + Ctrl+Scroll Hint (Zero fixed bottom-dock overlap per Rule 14) */}
-      <div className="stage-hud-bottom-bar mono">
-        <div className="stage-legend-items">
-          <span className="legend-chip">
-            <i className="dot emerald" /> {hudLabels.legendBid}
+      {/* Bottom HUD Dock: Compact HFT Execution Living Tape Bar + Legend Strip */}
+      <div className="stage-hud-bottom-dock mono">
+        <div
+          className="living-tape-bar"
+          role="group"
+          aria-label="HFT Execution Living Tape Director"
+          data-testid="living-tape-bar"
+        >
+          <span className={`tape-brand-pill accent-${activePhaseDesc.accent}`}>
+            <i className="tape-live-dot" aria-hidden="true" />
+            <span>{hudLabels.livingTapeLabel}</span>
           </span>
-          <span className="legend-chip">
-            <i className="dot crimson" /> {hudLabels.legendAsk}
-          </span>
-          <span className="legend-chip">
-            <i className="dot cyan" /> {hudLabels.legendIceberg}
-          </span>
-          <span className="legend-chip">
-            <i className="dot amber" /> {hudLabels.legendFpga}
+
+          <div className="tape-phase-cluster">
+            {TRADING_ACTIVITY_PHASES.map((phase) => {
+              const isActive = effectivePhaseId === phase.id;
+              return (
+                <button
+                  key={phase.id}
+                  type="button"
+                  className={`tape-phase-btn accent-${phase.accent} ${isActive ? "active" : ""}`}
+                  onClick={() => handleSelectActivityPhase(phase.id)}
+                  aria-pressed={isActive}
+                  data-testid={`btn-phase-${phase.id}`}
+                >
+                  <span className={`tape-phase-dot accent-${phase.accent}`} aria-hidden="true" />
+                  <span>{phaseButtonLabel(phase.id)}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className={`tape-auto-btn ${autoCycle ? "active" : ""}`}
+            onClick={handleToggleAutoCycle}
+            aria-pressed={autoCycle}
+            data-testid="btn-phase-autocycle"
+          >
+            <svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true">
+              <path
+                d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.8h-2.8"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>{autoCycle ? hudLabels.autoCycleOn : hudLabels.autoCycleOff}</span>
+          </button>
+
+          <span className={`tape-telemetry-pill accent-${activePhaseDesc.accent}`}>
+            {activePhaseTelemetry}
           </span>
         </div>
-        <span className="stage-hint-chip">{hudLabels.clickTowerHint} · {hudLabels.zoomHint}</span>
+
+        <div className="stage-hud-bottom-bar">
+          <div className="stage-legend-items">
+            <span className="legend-chip">
+              <i className="dot emerald" /> {hudLabels.legendBid}
+            </span>
+            <span className="legend-chip">
+              <i className="dot crimson" /> {hudLabels.legendAsk}
+            </span>
+            <span className="legend-chip">
+              <i className="dot cyan" /> {hudLabels.legendIceberg}
+            </span>
+            <span className="legend-chip">
+              <i className="dot amber" /> {hudLabels.legendFpga}
+            </span>
+          </div>
+          <span className="stage-hint-chip">{hudLabels.clickTowerHint} · {hudLabels.zoomHint}</span>
+        </div>
       </div>
     </div>
   );

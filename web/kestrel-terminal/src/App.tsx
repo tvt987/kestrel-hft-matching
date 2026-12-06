@@ -440,6 +440,7 @@ export const App: React.FC = () => {
                 luldHalted={snapshot.luld.state === "HALTED"}
                 cameraPreset={cameraPreset}
                 lightingMode={lightingMode}
+                locale={locale}
                 paused={simPaused}
                 resetSignal={cameraResetSeq}
                 selectedPriceTicks={selectedPriceTicks}

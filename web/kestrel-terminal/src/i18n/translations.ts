@@ -37,6 +37,13 @@ export interface TranslationBundle {
     legendIceberg: string;
     legendFpga: string;
     clickTowerHint: string;
+    livingTapeLabel: string;
+    phaseMarketMake: string;
+    phaseSweepBurst: string;
+    phaseKillSwitch: string;
+    phaseSpreadTight: string;
+    autoCycleOn: string;
+    autoCycleOff: string;
   };
   tab01: {
     canyonTitle: string;
@@ -230,6 +237,13 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       legendIceberg: "Iceberg Core",
       legendFpga: "420ns Bridge",
       clickTowerHint: "Click 3D Tower",
+      livingTapeLabel: "LIVE TAPE",
+      phaseMarketMake: "Market Make",
+      phaseSweepBurst: "Sweep Burst",
+      phaseKillSwitch: "Kill-Switch",
+      phaseSpreadTight: "Spread Tight",
+      autoCycleOn: "Auto: ON",
+      autoCycleOff: "Auto: OFF",
     },
     tab01: {
       canyonTitle: "3D L3 ORDERBOOK LIQUIDITY CANYON & 420NS FPGA BRIDGE",
@@ -421,6 +435,13 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       legendIceberg: "Lõi Iceberg",
       legendFpga: "Cầu 420ns",
       clickTowerHint: "Chạm Tháp 3D",
+      livingTapeLabel: "BĂNG SÀN",
+      phaseMarketMake: "Tạo Lập Thanh Khoản",
+      phaseSweepBurst: "Quét Lệnh Tốc Độ Cao",
+      phaseKillSwitch: "Kích Hoạt Cầu Dao Rủi Ro",
+      phaseSpreadTight: "Khóa Spread 0.1 bps",
+      autoCycleOn: "Tự Động: BẬT",
+      autoCycleOff: "Tự Động: TẮT",
     },
     tab01: {
       canyonTitle: "HẺM NÚI THANH KHOẢN SỔ LỆNH L3 3D & CẦU QUANG FPGA 420NS",
