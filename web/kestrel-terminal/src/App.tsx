@@ -21,6 +21,8 @@ import { resolveStudioShortcut } from "./utils/studioMotion";
 
 const LiquidityCanyon3D = lazy(() => import("./components/LiquidityCanyon3D"));
 const DeepWorkbench = lazy(() => import("./components/DeepWorkbench"));
+const loadProjectDocsDrawer = () => import("./components/ProjectDocsDrawer");
+const ProjectDocsDrawer = lazy(loadProjectDocsDrawer);
 
 const SUB_MODES: WorkbenchSubMode[] = ["hdr", "latency", "stress", "protocol"];
 
@@ -53,9 +55,20 @@ export const App: React.FC = () => {
   const [simPaused, setSimPaused] = useState(false);
   const [cameraResetSeq, setCameraResetSeq] = useState(0);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [docsOpen, setDocsOpen] = useState(false);
+  const docsOpenRef = useRef(false);
+  docsOpenRef.current = docsOpen;
   const [activeSubMode, setActiveSubMode] = useState<WorkbenchSubMode>("hdr");
   const [deepReady, setDeepReady] = useState(false);
   const [selectedPriceTicks, setSelectedPriceTicks] = useState<number | null>(18502);
+
+  // Warm-cache lazy ProjectDocsDrawer after initial T=0 paint so opening modal is instantaneous
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void loadProjectDocsDrawer();
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Rule 5 TCP-Burst Cap: keep T=0 network load strictly <= 4 eager JS chunks;
   // mount the single deferred `workbench-deep` chunk on scroll, shortcut, or Deep Workbench click.
@@ -72,6 +85,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const onKeyDown = (ev: KeyboardEvent) => {
+      if (docsOpenRef.current) return;
       const action = resolveStudioShortcut(ev, SUB_MODES.length);
       if (!action) return;
       if (action.type === "tab") {
@@ -392,6 +406,39 @@ export const App: React.FC = () => {
             aria-label="Deep Workbench HDR Latency and Stress"
           >
             {t.btnDeepWorkbench}
+          </button>
+
+          <button
+            type="button"
+            className={`docs-launcher-btn mono ${docsOpen ? "active" : ""}`}
+            data-testid="project-docs-launcher"
+            aria-haspopup="dialog"
+            aria-expanded={docsOpen}
+            aria-label={locale === "vi" ? "Mở tài liệu dự án" : "Open project documentation"}
+            onPointerEnter={() => void loadProjectDocsDrawer()}
+            onFocus={() => void loadProjectDocsDrawer()}
+            onClick={() => {
+              setShowShortcuts(false);
+              setDocsOpen(true);
+            }}
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path
+                d="M3 2.5h6.5L13 6v7.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.4"
+                strokeLinejoin="round"
+              />
+              <path
+                d="M9 2.5V6h4M4.8 8.7h6.4M4.8 11.4h4.6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinecap="round"
+              />
+            </svg>
+            <span>{locale === "vi" ? "Tài Liệu" : "Docs"}</span>
           </button>
 
           <button
@@ -921,6 +968,17 @@ export const App: React.FC = () => {
             </li>
           </ul>
         </aside>
+      )}
+
+      {docsOpen && (
+        <Suspense fallback={null}>
+          <ProjectDocsDrawer
+            isOpen={docsOpen}
+            onClose={() => setDocsOpen(false)}
+            locale={locale}
+            isDaylight={isDaylight}
+          />
+        </Suspense>
       )}
     </div>
   );
