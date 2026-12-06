@@ -1053,7 +1053,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
         aria-label="Interactive 3D L3 Orderbook Liquidity Canyon"
       />
 
-      {/* Top-Left HUD: View Modes + Dynamic DOM-Mutating Status Pill (Zero backdrop-blur per Rule 11) */}
+      {/* Top-Left HUD: View Modes + Dynamic DOM-Mutating Status Pill (Zero per Rule 11) */}
       <div className="stage-hud-top-left">
         <div className="stage-mode-group" role="group" aria-label="3D View Modes">
           <button
