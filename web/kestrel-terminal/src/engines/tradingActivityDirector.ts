@@ -27,8 +27,8 @@ export const TRADING_ACTIVITY_PHASES: readonly TradingActivityPhaseDescriptor[] 
     accentHex: 0x22d3ee,
     enLabel: "Market Make",
     viLabel: "Tạo Lập Thanh Khoản",
-    enTelemetry: "SPREAD 0.4 bps · DUAL FLOW",
-    viTelemetry: "CHÊNH 0.4 bps · CÂN BẰNG",
+    enTelemetry: "GANTRY SYNC · 0.4 bps FLOW",
+    viTelemetry: "CẦU QUANG ĐỒNG BỘ · 0.4 bps",
   },
   {
     id: "sweep-burst",
@@ -38,8 +38,8 @@ export const TRADING_ACTIVITY_PHASES: readonly TradingActivityPhaseDescriptor[] 
     accentHex: 0xfbbf24,
     enLabel: "Sweep Burst",
     viLabel: "Quét Lệnh Tốc Độ Cao",
-    enTelemetry: "1.8M OPS/S · FILL RINGS",
-    viTelemetry: "1.8M LỆNH/S · SÓNG KHỚP",
+    enTelemetry: "DUAL LASER SWEEP · 1.8M OPS/S",
+    viTelemetry: "QUÉT LASER ĐÔI · 1.8M LỆNH/S",
   },
   {
     id: "kill-switch",
@@ -49,7 +49,7 @@ export const TRADING_ACTIVITY_PHASES: readonly TradingActivityPhaseDescriptor[] 
     accentHex: 0xf59e0b,
     enLabel: "Kill-Switch",
     viLabel: "Kích Hoạt Cầu Dao Rủi Ro",
-    enTelemetry: "FPGA CLAMP · ROGUE BLOCKED",
+    enTelemetry: "FPGA CLAMP · ROGUE DEFLECTED",
     viTelemetry: "CẦU DAO FPGA · CHẶN LỆNH LỖI",
   },
   {
@@ -60,8 +60,8 @@ export const TRADING_ACTIVITY_PHASES: readonly TradingActivityPhaseDescriptor[] 
     accentHex: 0x10b981,
     enLabel: "Spread Tight",
     viLabel: "Khóa Spread 0.1 bps",
-    enTelemetry: "0.1 bps LOCKED · 420ns OK",
-    viTelemetry: "KHÓA 0.1 bps · 420ns CHUẨN",
+    enTelemetry: "0.1 bps LOCKED · ICEBERG SYNC",
+    viTelemetry: "KHÓA 0.1 bps · NẠP ICEBERG",
   },
 ];
 
@@ -73,14 +73,16 @@ export interface TradingActivityDirectorState {
   readonly manualOverrides: number;
 }
 
-export interface TraderPostureTargets {
-  readonly leanForwardRad: number;
-  readonly typingFreqHz: number;
-  readonly typingAmp: number;
-  readonly killSwitchReach: number;
-  readonly approveNodAmpRad: number;
-  readonly gazeScanSpeed: number;
-  readonly headTurnBiasRad: number;
+export interface FpgaHardwareTargets {
+  readonly carriageSweepFreqHz: number;
+  readonly carriageSweepMinX: number;
+  readonly carriageSweepMaxX: number;
+  readonly gantryZScanAmp: number;
+  readonly laserBeamIntensity: number;
+  readonly shuttleSpeed: number;
+  readonly icebergPistonSpeed: number;
+  readonly icebergLiftGain: number;
+  readonly clampLockEngaged: number;
 }
 
 export interface TradingChoreographyTargets {
@@ -94,7 +96,7 @@ export interface TradingChoreographyTargets {
   readonly spreadCrownActive: boolean;
   readonly fpgaHaloSpeed: number;
   readonly sweepShaderBoost: number;
-  readonly trader: TraderPostureTargets;
+  readonly hardware: FpgaHardwareTargets;
 }
 
 const PHASE_LOOKUP: Readonly<Record<TradingActivityPhaseId, TradingActivityPhaseDescriptor>> = {
@@ -199,14 +201,16 @@ export function computeChoreographyTargets(
       spreadCrownActive: false,
       fpgaHaloSpeed: 2.8,
       sweepShaderBoost: 0.92,
-      trader: {
-        leanForwardRad: 0.19,
-        typingFreqHz: 9.2,
-        typingAmp: 0.085,
-        killSwitchReach: 0.0,
-        approveNodAmpRad: 0.03,
-        gazeScanSpeed: 1.9,
-        headTurnBiasRad: 0.12,
+      hardware: {
+        carriageSweepFreqHz: 1.85,
+        carriageSweepMinX: 0.34,
+        carriageSweepMaxX: 3.45,
+        gantryZScanAmp: 0.58,
+        laserBeamIntensity: 1.0,
+        shuttleSpeed: 2.35,
+        icebergPistonSpeed: 2.25,
+        icebergLiftGain: 1.0,
+        clampLockEngaged: 0.0,
       },
     };
   }
@@ -223,14 +227,16 @@ export function computeChoreographyTargets(
       spreadCrownActive: false,
       fpgaHaloSpeed: 0.45,
       sweepShaderBoost: 0.35,
-      trader: {
-        leanForwardRad: 0.11,
-        typingFreqHz: 2.0,
-        typingAmp: 0.025,
-        killSwitchReach: 1.0,
-        approveNodAmpRad: 0.015,
-        gazeScanSpeed: 0.85,
-        headTurnBiasRad: 0.22,
+      hardware: {
+        carriageSweepFreqHz: 0.24,
+        carriageSweepMinX: 1.38,
+        carriageSweepMaxX: 1.62,
+        gantryZScanAmp: 0.06,
+        laserBeamIntensity: 0.38,
+        shuttleSpeed: 1.75,
+        icebergPistonSpeed: 0.22,
+        icebergLiftGain: 0.14,
+        clampLockEngaged: 1.0,
       },
     };
   }
@@ -241,20 +247,22 @@ export function computeChoreographyTargets(
       accentHex: 0x10b981,
       projectileSpeed: 1.25,
       rogueSweepActive: false,
-      fillRingIntensity: 0.68,
-      fillRingSpeed: 1.35,
+      fillRingIntensity: 0.72,
+      fillRingSpeed: 1.38,
       killSwitchShieldActive: false,
       spreadCrownActive: true,
-      fpgaHaloSpeed: 1.45,
-      sweepShaderBoost: 0.45,
-      trader: {
-        leanForwardRad: -0.02,
-        typingFreqHz: 2.8,
-        typingAmp: 0.032,
-        killSwitchReach: 0.0,
-        approveNodAmpRad: 0.115,
-        gazeScanSpeed: 0.72,
-        headTurnBiasRad: 0.04,
+      fpgaHaloSpeed: 1.5,
+      sweepShaderBoost: 0.48,
+      hardware: {
+        carriageSweepFreqHz: 0.46,
+        carriageSweepMinX: 0.38,
+        carriageSweepMaxX: 0.88,
+        gantryZScanAmp: 0.22,
+        laserBeamIntensity: 0.88,
+        shuttleSpeed: 1.32,
+        icebergPistonSpeed: 1.18,
+        icebergLiftGain: 0.82,
+        clampLockEngaged: 0.0,
       },
     };
   }
@@ -264,20 +272,22 @@ export function computeChoreographyTargets(
     accentHex: 0x22d3ee,
     projectileSpeed: 1.0,
     rogueSweepActive: false,
-    fillRingIntensity: 0.52,
-    fillRingSpeed: 1.05,
+    fillRingIntensity: 0.56,
+    fillRingSpeed: 1.08,
     killSwitchShieldActive: false,
     spreadCrownActive: false,
     fpgaHaloSpeed: 1.0,
-    sweepShaderBoost: 0.18,
-    trader: {
-      leanForwardRad: 0.045,
-      typingFreqHz: 4.4,
-      typingAmp: 0.045,
-      killSwitchReach: 0.0,
-      approveNodAmpRad: 0.025,
-      gazeScanSpeed: 0.95,
-      headTurnBiasRad: 0.08,
+    sweepShaderBoost: 0.22,
+    hardware: {
+      carriageSweepFreqHz: 0.72,
+      carriageSweepMinX: 0.52,
+      carriageSweepMaxX: 2.68,
+      gantryZScanAmp: 0.34,
+      laserBeamIntensity: 0.68,
+      shuttleSpeed: 1.0,
+      icebergPistonSpeed: 0.96,
+      icebergLiftGain: 0.70,
+      clampLockEngaged: 0.0,
     },
   };
 }

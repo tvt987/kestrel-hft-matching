@@ -14,7 +14,7 @@ import {
 
 const SRC_DIR = path.resolve(__dirname, "..");
 
-describe("Wave 18 Trading Activity Director & Living World Choreography", () => {
+describe("Wave 21C FPGA Hardware Activity Director & Non-Human Living World Choreography", () => {
   it("defines all 4 bilingual HFT activity phases in deterministic order", () => {
     expect(TRADING_ACTIVITY_PHASES.map((p) => p.id)).toEqual([
       "market-make",
@@ -100,7 +100,7 @@ describe("Wave 18 Trading Activity Director & Living World Choreography", () => 
     expect(state.phaseElapsedSec).toBeCloseTo(20.0, 4);
   });
 
-  it("computes distinct choreography targets per phase and harmonizes live LULD halt", () => {
+  it("computes distinct non-human FPGA hardware choreography targets per phase and harmonizes live LULD halt", () => {
     const mm = computeChoreographyTargets("market-make", false);
     const sweep = computeChoreographyTargets("sweep-burst", false);
     const kill = computeChoreographyTargets("kill-switch", false);
@@ -109,32 +109,40 @@ describe("Wave 18 Trading Activity Director & Living World Choreography", () => 
 
     expect(sweep.projectileSpeed).toBeGreaterThan(mm.projectileSpeed * 2);
     expect(sweep.fillRingIntensity).toBe(1.0);
-    expect(sweep.trader.leanForwardRad).toBeGreaterThan(mm.trader.leanForwardRad);
-    expect(sweep.trader.typingFreqHz).toBeGreaterThan(mm.trader.typingFreqHz);
+    expect(sweep.hardware.carriageSweepFreqHz).toBeGreaterThan(mm.hardware.carriageSweepFreqHz * 2);
+    expect(sweep.hardware.laserBeamIntensity).toBe(1.0);
+    expect(sweep.hardware.icebergPistonSpeed).toBeGreaterThan(mm.hardware.icebergPistonSpeed * 2);
 
     expect(kill.killSwitchShieldActive).toBe(true);
     expect(kill.rogueSweepActive).toBe(true);
-    expect(kill.trader.killSwitchReach).toBe(1.0);
+    expect(kill.hardware.clampLockEngaged).toBe(1.0);
+    expect(kill.hardware.icebergLiftGain).toBeLessThan(0.25);
 
     expect(tight.spreadCrownActive).toBe(true);
-    expect(tight.trader.approveNodAmpRad).toBeGreaterThan(0.08);
+    expect(tight.hardware.carriageSweepMaxX).toBeLessThan(1.0);
+    expect(tight.hardware.laserBeamIntensity).toBeGreaterThan(0.8);
     expect(tight.accentHex).toBe(0x10b981);
 
     // Live matching engine LULD HALTED always engages Kill-Switch choreography
     expect(luldOverride.phase).toBe("kill-switch");
     expect(luldOverride.killSwitchShieldActive).toBe(true);
     expect(luldOverride.rogueSweepActive).toBe(true);
+    expect(luldOverride.hardware.clampLockEngaged).toBe(1.0);
   });
 
-  it("enforces zero PointLights and safe back-tilted hair craft in livingTradingDeskActors.ts", () => {
-    const actorsCode = fs.readFileSync(
-      path.join(SRC_DIR, "graphics", "livingTradingDeskActors.ts"),
-      "utf8"
-    );
+  it("enforces zero PointLights and context-authentic non-human FPGA matching hardware in fpgaMatchingHardwareActors.ts", () => {
+    const actorsPath = path.join(SRC_DIR, "graphics", "fpgaMatchingHardwareActors.ts");
+    const legacyHumanPath = path.join(SRC_DIR, "graphics", "livingTradingDeskActors.ts");
+    expect(fs.existsSync(legacyHumanPath)).toBe(false);
+
+    const actorsCode = fs.readFileSync(actorsPath, "utf8");
     expect(actorsCode).not.toContain("PointLight(");
     expect(actorsCode).not.toContain("new THREE.PointLight");
-    expect(actorsCode).toContain("Math.PI * 0.46");
-    expect(actorsCode).toContain("hairCrown.rotation.x = -0.64");
-    expect(actorsCode).toContain("hairCrown.position.set(0, 0.038, -0.088)");
+    expect(actorsCode).not.toContain("buildQuantTraderHuman");
+    expect(actorsCode).not.toContain("hairCrown");
+    expect(actorsCode).not.toContain("headPivot");
+    expect(actorsCode).toContain("OverheadFpgaGantryFrame");
+    expect(actorsCode).toContain("AutonomousOpticalLiquidityShuttles");
+    expect(actorsCode).toContain("HydraulicIcebergReloadElevators");
   });
 });

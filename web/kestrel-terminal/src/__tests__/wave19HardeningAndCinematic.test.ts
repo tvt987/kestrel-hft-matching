@@ -231,17 +231,23 @@ describe("Wave 19G 4-Stop Guided Cinematic Camera Tour (C2 Smoothstep + Spherica
 
   it("cycles smoothly across all 4 bilingual viewpoints, clamps dt <= 0.05s, and cancels gracefully", () => {
     expect(KESTREL_GUIDED_TOUR_STOPS.map((s) => s.id)).toEqual([
-      "quant-desk",
+      "fpga-matching-bridge",
       "liquidity-canyon",
       "fpga-core",
       "floor-overview",
     ]);
+    expect(KESTREL_GUIDED_TOUR_STOPS[0].enTitle).toContain("420ns FPGA Bridge");
+    expect(KESTREL_GUIDED_TOUR_STOPS[0].viTitle).toContain("FPGA 420ns");
+    for (const stop of KESTREL_GUIDED_TOUR_STOPS) {
+      expect(stop.enTitle.toLowerCase()).not.toContain("trader");
+      expect(stop.viTitle.toLowerCase()).not.toContain("giao dịch viên");
+    }
 
     const idle = createGuidedTourState();
     expect(idle.active).toBe(false);
     expect(advanceGuidedTour(idle, 0.05)).toBe(idle);
 
-    let state = startGuidedTour([0.6, 6.7, 13.95], [-0.25, 1.35, -0.2], 0);
+    let state = startGuidedTour([0.42, 6.72, 13.7], [0.0, 1.55, -0.3], 0);
     expect(state.active).toBe(true);
     expect(state.stopIndex).toBe(0);
     expect(state.mode).toBe("transition");
@@ -257,8 +263,8 @@ describe("Wave 19G 4-Stop Guided Cinematic Camera Tour (C2 Smoothstep + Spherica
     const pose0 = evaluateGuidedTourPose(state, 0, outPos, outLook);
     expect(pose0.pos).toBe(outPos);
     expect(pose0.look).toBe(outLook);
-    expect(pose0.pos[0]).toBeCloseTo(0.6, 2);
-    expect(pose0.pos[2]).toBeCloseTo(13.95, 2);
+    expect(pose0.pos[0]).toBeCloseTo(0.42, 2);
+    expect(pose0.pos[2]).toBeCloseTo(13.7, 2);
 
     // Advance across all 4 stops and verify wrap-around
     const visited: number[] = [state.stopIndex];

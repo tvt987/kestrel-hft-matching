@@ -22,7 +22,7 @@ Ngay phía trên sân khấu 3D là thanh masthead nhỏ gọn (`<= 52px` trên 
 ## 2. Điều Khiển Sân Khấu 3D Liquidity Canyon / 3D Stage Controls
 
 ### Góc Nhìn Camera (Camera Presets — Góc Trên Trái)
-1. **`Canyon Overview` (`Toàn Cảnh Hẻm Núi` — Preset `CANYON`):** Góc nhìn tổng thể thấy rõ vách đá lệnh Mua màu ngọc lục bảo bên trái, vách đá lệnh Bán màu đỏ thẫm bên phải, bàn điều khiển Trader 3D ở tiền cảnh trái và cầu quang FPGA phía sau.
+1. **`Canyon Overview` (`Toàn Cảnh Hẻm Núi` — Preset `CANYON`):** Góc nhìn tổng thể cân đối thấy rõ vách đá lệnh Mua màu ngọc lục bảo bên trái, vách đá lệnh Bán màu đỏ thẫm bên phải, cầu trục khớp lệnh FPGA với cặp xe quét laser vắt ngang khe spread, 6 thang pít-tông nạp Iceberg ở tiền cảnh và cầu quang học CME Aurora phía sau.
 2. **`Iceberg X-Ray Cutaway` (`Cắt Lớp X-Ray Iceberg` — Preset `XRAY`):** Kích hoạt shader cắt lớp (`uCutawayMix`), bóc tách vỏ tinh thể bên ngoài của các tháp thanh khoản để lộ rõ **lõi tinh thể Cyan Iceberg** chứa khối lượng ẩn nằm bên trong.
 3. **`FPGA Bridge Close-Up` (`Cận Cảnh Cầu FPGA` — Preset `PIPELINE`):** Đưa camera áp sát cầu quang học phía sau (`z = -4.5`), quan sát chip gốm AMD/Xilinx Alveo với 28 lá tản nhiệt vàng kim, biển hiệu `CME AURORA // KESTREL L3 · 420ns FPGA` và 8 ống dẫn quang SerDes uốn cong.
 
@@ -43,10 +43,10 @@ Ngay phía trên sân khấu 3D là thanh masthead nhỏ gọn (`<= 52px` trên 
 
 | Pha / Phase ID | Nhãn EN / VI | Thời Lượng | Diễn Biến 3D & Tác Nhân Living World |
 | :--- | :--- | :---: | :--- |
-| `market-make` | **Market Make** / *Tạo Lập Thanh Khoản* | `7.5s` | Luồng lệnh Mua/Bán cân bằng (`SPREAD 0.4 bps`), Trader quét đều 3 màn hình và gõ bàn phím cơ ổn định, vòng hào quang FPGA quay tốc độ chuẩn `1.0x`. |
-| `sweep-burst` | **Sweep Burst** / *Quét Lệnh Tốc Độ Cao* | `6.5s` | Tốc độ đạn lệnh tăng mạnh (`2.35x`), sóng xung khớp lệnh màu vàng kim bùng nổ tại khe trung tâm (`1.8M OPS/S`), Trader rướn người về phía trước và gõ phím tốc độ cao (`9.2 Hz`). |
-| `kill-switch` | **Kill-Switch** / *Kích Hoạt Cầu Dao Rủi Ro* | `6.5s` | Cánh tay phải của Trader vươn nhấn nút cầu dao màu hổ phách; lá chắn kính `FPGA KILL-SWITCH CLAMP` hạ xuống khe trung tâm đánh bật các lệnh quét lỗi màu đỏ văng ngược trở lại. |
-| `spread-tight` | **Spread Tight** / *Khóa Spread 0.1 bps* | `6.5s` | Vòm ánh sáng xác nhận màu ngọc lục bảo (`Spread Crown`) sáng lên dọc sống hẻm núi và quanh bàn điều khiển, Trader gật đầu xác nhận trạng thái `0.1 bps LOCKED · 420ns OK`. |
+| `market-make` | **Market Make** / *Tạo Lập Thanh Khoản* | `7.5s` | Luồng tàu con thoi quang học Mua/Bán cân bằng (`0.4 bps`), cặp xe laser cầu trục lướt quét ổn định dọc trục giá, thang pít-tông thủy lực nạp lõi Cyan Iceberg nhịp nhàng và vòng hào quang FPGA quay tốc độ chuẩn `1.0x`. |
+| `sweep-burst` | **Sweep Burst** / *Quét Lệnh Tốc Độ Cao* | `6.5s` | Tốc độ tàu con thoi quang tăng mạnh (`2.35x`), cặp xe laser cầu trục hội tụ tốc độ cao bắn cột photon vàng kim và sóng xung khớp lệnh bùng nổ tại nồi trung tâm (`1.8M OPS/S`), pít-tông Iceberg tăng tốc nạp bù (`2.25x`). |
+| `kill-switch` | **Kill-Switch** / *Kích Hoạt Cầu Dao Rủi Ro* | `6.5s` | Cầu trục FPGA khóa chốt an toàn và hạ lá chắn quang học `FPGA KILL-SWITCH CLAMP` xuống khe trung tâm đánh bật các tàu con thoi quét lỗi màu đỏ văng ngược trở lại, trong khi 2 ống bypass hủy lệnh vẫn thông suốt. |
+| `spread-tight` | **Spread Tight** / *Khóa Spread 0.1 bps* | `6.5s` | Cặp xe laser cầu trục khóa đối xứng sát tâm NBBO (`0.1 bps`), vòm ánh sáng xác nhận màu ngọc lục bảo (`Spread Crown`) thắp sáng dọc sống hẻm núi và thang pít-tông Iceberg giữ cân bằng thanh khoản chuẩn `420ns`. |
 
 > **Lưu ý:** Khi bạn kích hoạt kịch bản **LULD Halt Shock** hoặc **Flash-Crash** khiến sổ lệnh thực chuyển sang `HALTED`, hệ thống tự động ưu tiên kích hoạt hoạt cảnh phòng thủ `Kill-Switch` cho tới khi bạn nhấn **`RESUME LULD`**.
 

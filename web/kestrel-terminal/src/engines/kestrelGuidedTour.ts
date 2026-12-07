@@ -1,7 +1,7 @@
 import type { TradingActivityPhaseId } from "./tradingActivityDirector";
 
 export type GuidedTourStopId =
-  | "quant-desk"
+  | "fpga-matching-bridge"
   | "liquidity-canyon"
   | "fpga-core"
   | "floor-overview";
@@ -25,37 +25,37 @@ export interface GuidedTourStopDescriptor {
 }
 
 /**
- * 4 bespoke unobstructed cinematic viewpoints across Kestrel HFT's Living World:
- * 01 Quant Execution Trader & 3-Monitor FPGA Desk (rule-of-thirds portrait + canyon behind)
- * 02 Bid/Ask Liquidity Canyon & Central Mid-Price Spread Spine (fill shock rings & icebergs)
- * 03 Matching Engine Core & 420ns FPGA Feed Pipe (Alveo die, gold fins, 8 fiber SerDes arcs)
- * 04 Full Exchange Floor Overview (panoramic establishing vista of desk + canyon + bridge)
+ * 4 bespoke unobstructed cinematic viewpoints across Kestrel HFT's 420ns FPGA Matching Floor:
+ * 01 420ns FPGA Matching Bridge & Optical Order Shuttles (overhead cross-bridge gantry + dual laser sweep)
+ * 02 Bid/Ask Liquidity Canyon & Iceberg Reload Elevators (central spread crucible + cyan hydraulic pistons)
+ * 03 Alveo FPGA Core & CME Aurora SerDes Pipes (ceramic die, 28 gold fins, 8 optical shuttle conduits)
+ * 04 Full CME Aurora Exchange Floor Overview (symmetrical establishing vista of canyon + gantry + bridge)
  */
 export const KESTREL_GUIDED_TOUR_STOPS: readonly GuidedTourStopDescriptor[] = [
   {
-    id: "quant-desk",
+    id: "fpga-matching-bridge",
     index: 0,
-    pos: [-1.25, 2.95, 8.15],
-    look: [-2.45, 1.35, 2.55],
+    pos: [3.95, 4.55, 7.65],
+    look: [-0.25, 1.88, -0.15],
     transitionSec: 1.75,
     dwellSec: 4.2,
     driftAmpRad: 0.028,
-    enTitle: "01 Quant Execution Trader & Orderbook Desk",
-    viTitle: "01 Giao Dịch Viên Quant & Bàn Lệnh FPGA",
-    enShort: "Quant Desk",
-    viShort: "Bàn Quant",
+    enTitle: "01 420ns FPGA Bridge & Optical Shuttles",
+    viTitle: "01 Cầu FPGA 420ns & Tàu Con Thoi Quang",
+    enShort: "FPGA Bridge",
+    viShort: "Cầu Khớp FPGA",
     recommendedPhase: "sweep-burst",
   },
   {
     id: "liquidity-canyon",
     index: 1,
-    pos: [0.42, 3.38, 7.65],
-    look: [0.0, 1.48, -0.10],
+    pos: [-0.45, 3.22, 7.45],
+    look: [0.0, 1.50, 0.15],
     transitionSec: 1.85,
     dwellSec: 4.2,
     driftAmpRad: 0.036,
-    enTitle: "02 Bid/Ask Liquidity Canyon & Mid-Price Spread",
-    viTitle: "02 Hẻm Núi Thanh Khoản & Spread Giữa",
+    enTitle: "02 Bid/Ask Liquidity Canyon & Iceberg Reload Elevators",
+    viTitle: "02 Hẻm Núi Thanh Khoản & Pít-Tông Nạp Iceberg",
     enShort: "Liquidity Canyon",
     viShort: "Hẻm Núi L3",
     recommendedPhase: "market-make",
@@ -63,13 +63,13 @@ export const KESTREL_GUIDED_TOUR_STOPS: readonly GuidedTourStopDescriptor[] = [
   {
     id: "fpga-core",
     index: 2,
-    pos: [-3.35, 5.18, 4.78],
-    look: [0.0, 3.22, -3.65],
+    pos: [-3.45, 5.22, 4.70],
+    look: [0.0, 3.25, -3.55],
     transitionSec: 1.85,
     dwellSec: 4.2,
     driftAmpRad: 0.032,
-    enTitle: "03 Matching Engine Core & FPGA Feed Pipe",
-    viTitle: "03 Lõi Khớp Lệnh & Ống Quang FPGA 420ns",
+    enTitle: "03 Alveo FPGA Core & CME Aurora SerDes Pipes",
+    viTitle: "03 Lõi FPGA Alveo & Ống Quang CME Aurora",
     enShort: "FPGA Core",
     viShort: "Lõi FPGA",
     recommendedPhase: "kill-switch",
@@ -77,13 +77,13 @@ export const KESTREL_GUIDED_TOUR_STOPS: readonly GuidedTourStopDescriptor[] = [
   {
     id: "floor-overview",
     index: 3,
-    pos: [0.78, 6.90, 14.15],
-    look: [-0.25, 1.35, -0.20],
+    pos: [0.42, 6.72, 13.70],
+    look: [0.0, 1.55, -0.30],
     transitionSec: 1.95,
     dwellSec: 4.2,
     driftAmpRad: 0.024,
-    enTitle: "04 Full Exchange Floor Overview",
-    viTitle: "04 Toàn Cảnh Sàn Giao Dịch CME",
+    enTitle: "04 Full CME Aurora Exchange Floor Overview",
+    viTitle: "04 Toàn Cảnh Sàn Khớp Lệnh CME Aurora",
     enShort: "Floor Overview",
     viShort: "Toàn Cảnh",
     recommendedPhase: "spread-tight",
@@ -176,7 +176,7 @@ export function startGuidedTour(
     stopIndex: stop.index,
     mode: "transition",
     modeElapsedSec: 0,
-    activeTransitionSec: 0.62,
+    activeTransitionSec: 0.44,
     fromPos: [currentPos[0], currentPos[1], currentPos[2]],
     fromLook: [currentLook[0], currentLook[1], currentLook[2]],
     completedLoops: 0,

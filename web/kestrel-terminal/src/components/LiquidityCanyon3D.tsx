@@ -17,7 +17,10 @@ import {
   createSectionCutawayCrystalMaterial,
 } from "../graphics/canyonShaders";
 import { CanyonStageRuntime } from "../graphics/canyonStageRuntime";
-import { LivingTradingDeskActors } from "../graphics/livingTradingDeskActors";
+import {
+  FpgaMatchingHardwareActors,
+  type OpticalPipeDescriptor,
+} from "../graphics/fpgaMatchingHardwareActors";
 import {
   TRADING_ACTIVITY_PHASES,
   advanceTradingDirector,
@@ -106,9 +109,9 @@ const CAMERA_PRESETS: Record<
   CameraPreset,
   { pos: [number, number, number]; look: [number, number, number] }
 > = {
-  CANYON: { pos: [0.60, 6.70, 13.95], look: [-0.25, 1.35, -0.20] },
-  XRAY: { pos: [2.15, 3.25, 6.15], look: [0.15, 1.05, 0.15] },
-  PIPELINE: { pos: [-3.85, 4.95, 6.8], look: [0, 2.75, -3.6] },
+  CANYON: { pos: [0.42, 6.72, 13.70], look: [0.0, 1.55, -0.30] },
+  XRAY: { pos: [1.95, 3.20, 6.35], look: [0.0, 1.15, 0.25] },
+  PIPELINE: { pos: [-3.75, 5.05, 6.65], look: [0.0, 2.85, -3.35] },
 };
 
 const SIDE_TOWER_COUNT = 56; // 14 price ticks x 4 canyon depth rows per side
@@ -769,12 +772,18 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       { xEnd: 7.1, zEnd: 1.45, yMid: 3.6, isCancel: true },
     ];
 
+    const opticalPipes: OpticalPipeDescriptor[] = [];
     for (const lane of laneTargets) {
       const startPt = new THREE.Vector3(Math.sign(lane.xEnd) * 0.85, 3.92, -4.45);
       const ctrl1 = new THREE.Vector3(lane.xEnd * 0.55, lane.yMid, -3.0);
       const ctrl2 = new THREE.Vector3(lane.xEnd * 0.92, 2.05, lane.zEnd - 0.8);
       const endPt = new THREE.Vector3(lane.xEnd, 0.65, lane.zEnd);
       const curve = new THREE.CubicBezierCurve3(startPt, ctrl1, ctrl2, endPt);
+      opticalPipes.push({
+        curve,
+        side: lane.xEnd < 0 ? -1 : 1,
+        isCancel: lane.isCancel,
+      });
       const tubeGeo = new THREE.TubeGeometry(curve, 52, lane.isCancel ? 0.055 : 0.068, 10, false);
       const tubeMesh = new THREE.Mesh(
         tubeGeo,
@@ -785,14 +794,20 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       scene.add(tubeMesh);
     }
 
-    // 5. Wave 18 Living World: Head Quantitative Trader, Curved 3-Monitor FPGA Execution Desk,
-    //    Supersonic Bid/Ask Order Projectiles, Golden Trade-Fill Shock Rings, Kill-Switch Shield & Halos
-    const livingActors = new LivingTradingDeskActors(scene, reg, {
-      obsidianMat,
-      titaniumMat,
-      goldMat,
-      carbonMat,
-    });
+    // 5. Wave 21C Non-Human Interactive Hardware: Articulated Overhead FPGA Cross-Bridge Gantry,
+    //    Dual Synchronized Laser Order-Sweep Carriages, Autonomous Bid/Ask Optical-Fiber Shuttles,
+    //    Hydraulic Iceberg-Reload Elevators, Golden Fill Shock Rings & Kill-Switch Optical Clamp
+    const livingActors = new FpgaMatchingHardwareActors(
+      scene,
+      reg,
+      {
+        obsidianMat,
+        titaniumMat,
+        goldMat,
+        carbonMat,
+      },
+      opticalPipes
+    );
 
     // Tower metadata array for 3D Raycaster picking + dynamic callout refresh (Rule 7)
     const towerMetas: TowerMeta[] = new Array(TOTAL_TOWERS);

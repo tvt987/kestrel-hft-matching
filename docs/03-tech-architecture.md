@@ -55,7 +55,7 @@ kestrel-hft-matching/
         |   |-- canyonStageRuntime.ts        # WebGL2 fenceSync, SwiftShader tiering, LOS stencil
         |   |-- canyonShaders.ts             # 5 custom GLSL shaders
         |   |-- canyonPmremAndPbr.ts         # Procedural FBM/Sobel PBR foundry & Dual PMREM
-        |   `-- livingTradingDeskActors.ts   # Quant Trader, 3-monitor desk, projectiles, shields
+        |   `-- fpgaMatchingHardwareActors.ts # Overhead gantry, laser carriages, optical shuttles, Iceberg lifts
         |-- components/
         |   |-- LiquidityCanyon3D.tsx        # Three.js WebGL2 stage + SVG fallback + HUD
         |   |-- DeepWorkbench.tsx            # Deferred 4-tab telemetry workbench
@@ -107,7 +107,7 @@ kestrel-hft-matching/
 - **0 PointLights (Rule 10):** Toàn bộ cảnh 3D và cụm tác nhân Living World chỉ sử dụng 1 `HemisphereLight` + 1 Key `DirectionalLight` (đổ bóng) + 1 Rim `DirectionalLight`. Loại bỏ hoàn toàn `PointLight` để tránh bùng nổ chi phí tính chiếu sáng per-fragment trên CPU/SwiftShader.
 - **Tự động phân tầng GPU vs SwiftShader (`detectRenderTier`):** Kiểm tra `WEBGL_debug_renderer_info`; khi phát hiện software rasterizer (`swiftshader`, `llvmpipe`, `softpipe`, `swrast`), hệ thống tự hạ bản đồ bóng từ `2048px PCFSoftShadowMap` xuống `512px PCFShadowMap`, giới hạn `dpr <= 1.0`, tắt `shadowMap.autoUpdate` và dùng nhịp nhường luồng `140ms` (`setTimeout`) sau giai đoạn warmup để Chromium compositor luôn phản hồi tức thì.
 - **Đồng bộ GPU không khóa (`fenceSync`):** Dùng `preserveDrawingBuffer: false` kết hợp `gl2.fenceSync(SYNC_GPU_COMMANDS_COMPLETE, 0)` kiểm tra trạng thái `SIGNALED` không chặn luồng chính, loại trừ hoàn toàn nghẽn hàng đợi lệnh GPU.
-- **Bước thời gian bất biến 60Hz/120Hz (`studioMotion.ts`):** Kẹp `dt <= 0.05s` khi chuyển tab trở lại và dùng nội suy hàm mũ `1 - Math.exp(-lambda * dt)` nên tốc độ chuyển động của camera và Trader 3D hoàn toàn đồng nhất trên màn hình 60Hz lẫn 120Hz; vòng lặp `LivingTradingDeskActors.update()` cấp phát `0` đối tượng mới trên heap mỗi khung hình.
+- **Bước thời gian bất biến 60Hz/120Hz (`studioMotion.ts`):** Kẹp `dt <= 0.05s` khi chuyển tab trở lại và dùng nội suy hàm mũ `1 - Math.exp(-lambda * dt)` nên tốc độ chuyển động của camera, cặp xe laser cầu trục FPGA, tàu con thoi quang học và thang pít-tông Iceberg hoàn toàn đồng nhất trên màn hình 60Hz lẫn 120Hz; vòng lặp `FpgaMatchingHardwareActors.update()` cấp phát `0` đối tượng mới trên heap mỗi khung hình.
 - **Ngắt GPU thông minh (Zero-GPU Pause):** Dừng ngay `requestAnimationFrame` khi `document.hidden`, cuộn ra ngoài khung nhìn (`IntersectionObserver`), người dùng bật `prefers-reduced-motion: reduce`, bấm `Pause`, hoặc mở trình đọc tài liệu (`window.dispatchEvent(new CustomEvent('tvt:pause-bg-webgl', { detail: { paused: true } }))`).
 - **Đo đạc hiệu năng & Giải phóng tài nguyên:** `ClientPerfTelemetryGuard` bỏ qua 5 khung warmup đầu tiên (`skipFirstN: 5`), dùng vòng đệm `Float32Array(16)` và đảm bảo bất biến Rule 14 (`fps <= min(60, ceil(1000 / ms))`). Khi unmount, `DisposableRegistry` + duyệt cây cảnh giải phóng toàn bộ geometry, material, texture, `renderer.dispose()` và làm sạch DOM bằng `container.replaceChildren()`.
 
