@@ -1,4 +1,13 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  Suspense,
+  lazy,
+  startTransition,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { DepthChartSvg } from "./components/DepthChartSvg";
 import type { WorkbenchSubMode } from "./components/DeepWorkbench";
 import type {
@@ -62,21 +71,13 @@ export const App: React.FC = () => {
   const [deepReady, setDeepReady] = useState(false);
   const [selectedPriceTicks, setSelectedPriceTicks] = useState<number | null>(18502);
 
-  // Warm-cache lazy ProjectDocsDrawer after initial T=0 paint so opening modal is instantaneous
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void loadProjectDocsDrawer();
-    }, 650);
-    return () => window.clearTimeout(timer);
-  }, []);
-
-  // Rule 5 TCP-Burst Cap: keep T=0 network load strictly <= 4 eager JS chunks;
+  // Rule 5 TCP-Burst Cap: keep T=0 network load lean (ProjectDocsDrawer stays lazy on hover/focus/click);
   // mount the single deferred `workbench-deep` chunk on scroll, shortcut, or Deep Workbench click.
   useEffect(() => {
     if (deepReady) return;
     const onScroll = () => {
       if (window.scrollY > 24) {
-        setDeepReady(true);
+        startTransition(() => setDeepReady(true));
       }
     };
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -89,8 +90,10 @@ export const App: React.FC = () => {
       const action = resolveStudioShortcut(ev, SUB_MODES.length);
       if (!action) return;
       if (action.type === "tab") {
-        setDeepReady(true);
-        setActiveSubMode(SUB_MODES[action.index]);
+        startTransition(() => {
+          setDeepReady(true);
+          setActiveSubMode(SUB_MODES[action.index]);
+        });
       } else if (action.type === "togglePlay") {
         ev.preventDefault();
         setSimPaused((prev) => !prev);
@@ -98,7 +101,7 @@ export const App: React.FC = () => {
         setCameraPreset("CANYON");
         setCameraResetSeq((n) => n + 1);
       } else if (action.type === "toggleLocale") {
-        setLocale((prev) => (prev === "en" ? "vi" : "en"));
+        startTransition(() => setLocale((prev) => (prev === "en" ? "vi" : "en")));
       } else if (action.type === "toggleHelp") {
         ev.preventDefault();
         setShowShortcuts((prev) => !prev);
@@ -113,6 +116,7 @@ export const App: React.FC = () => {
   const engineRef = useRef<L3OrderBookEngine>(createSeededEngine("NVDA-X"));
   const orderCounterRef = useRef(1);
   const [snapshot, setSnapshot] = useState<MatchSnapshot>(() => engineRef.current.snapshot());
+  const deferredSnapshot = useDeferredValue(snapshot);
 
   // Order entry ticket state
   const [side, setSide] = useState<OrderSide>("BUY");
@@ -127,14 +131,16 @@ export const App: React.FC = () => {
 
   const dispatchCommand = (cmd: OrderCommand) => {
     engineRef.current.process(cmd);
-    setSnapshot(engineRef.current.snapshot());
+    const nextSnap = engineRef.current.snapshot();
+    startTransition(() => setSnapshot(nextSnap));
   };
 
   const resetBook = (nextSymbol = symbol) => {
     engineRef.current = createSeededEngine(nextSymbol);
     orderCounterRef.current = 1;
     setSelectedPriceTicks(18502);
-    setSnapshot(engineRef.current.snapshot());
+    const nextSnap = engineRef.current.snapshot();
+    startTransition(() => setSnapshot(nextSnap));
   };
 
   const handleSymbolChange = (nextSymbol: string) => {
@@ -273,7 +279,8 @@ export const App: React.FC = () => {
         });
       }
     }
-    setSnapshot(engineRef.current.snapshot());
+    const nextSnap = engineRef.current.snapshot();
+    startTransition(() => setSnapshot(nextSnap));
   };
 
   const handleTriggerLiveBurstOnStage = (flashCrash: boolean) => {
@@ -308,19 +315,22 @@ export const App: React.FC = () => {
       });
       setCameraPreset("CANYON");
     }
-    setSnapshot(engineRef.current.snapshot());
+    const nextSnap = engineRef.current.snapshot();
+    startTransition(() => setSnapshot(nextSnap));
   };
 
   const handleJumpDeepWorkbench = () => {
-    setDeepReady(true);
-    setActiveSubMode("hdr");
+    startTransition(() => {
+      setDeepReady(true);
+      setActiveSubMode("hdr");
+    });
     handleTriggerLiveBurstOnStage(true);
   };
 
   const maxLevelQty = useMemo(() => {
-    const vals = [...snapshot.bids, ...snapshot.asks].map((l) => l.totalQty);
+    const vals = [...deferredSnapshot.bids, ...deferredSnapshot.asks].map((l) => l.totalQty);
     return Math.max(100, ...vals);
-  }, [snapshot.bids, snapshot.asks]);
+  }, [deferredSnapshot.bids, deferredSnapshot.asks]);
 
   const isDaylight = lightingMode === "cleanroom-daylight";
 
@@ -481,14 +491,15 @@ export const App: React.FC = () => {
               }
             >
               <LiquidityCanyon3D
-                bids={snapshot.bids}
-                asks={snapshot.asks}
-                tradeCount={snapshot.trades.length}
-                luldHalted={snapshot.luld.state === "HALTED"}
+                bids={deferredSnapshot.bids}
+                asks={deferredSnapshot.asks}
+                tradeCount={deferredSnapshot.trades.length}
+                luldHalted={deferredSnapshot.luld.state === "HALTED"}
                 cameraPreset={cameraPreset}
                 lightingMode={lightingMode}
                 locale={locale}
                 paused={simPaused}
+                docsOpen={docsOpen}
                 resetSignal={cameraResetSeq}
                 selectedPriceTicks={selectedPriceTicks}
                 onSelectTower={handleTowerPick}
@@ -727,7 +738,7 @@ export const App: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {[...snapshot.asks].slice(0, 4).reverse().map((lvl) => {
+                    {[...deferredSnapshot.asks].slice(0, 4).reverse().map((lvl) => {
                       const firstOrd = lvl.orders[0];
                       const barPct = Math.min(100, (lvl.totalQty / maxLevelQty) * 100);
                       return (
@@ -774,12 +785,12 @@ export const App: React.FC = () => {
 
                     <tr className="spread-divider">
                       <td colSpan={5}>
-                        SPD {snapshot.metrics.spreadTicks ?? "--"}t · LULD [$
-                        {snapshot.luld.lowerBand.toFixed(2)}..${snapshot.luld.upperBand.toFixed(2)}]
+                        SPD {deferredSnapshot.metrics.spreadTicks ?? "--"}t · LULD [$
+                        {deferredSnapshot.luld.lowerBand.toFixed(2)}..${deferredSnapshot.luld.upperBand.toFixed(2)}]
                       </td>
                     </tr>
 
-                    {snapshot.bids.slice(0, 4).map((lvl) => {
+                    {deferredSnapshot.bids.slice(0, 4).map((lvl) => {
                       const firstOrd = lvl.orders[0];
                       const barPct = Math.min(100, (lvl.totalQty / maxLevelQty) * 100);
                       return (
@@ -839,10 +850,10 @@ export const App: React.FC = () => {
           >
             <DeepWorkbench
               symbol={symbol}
-              snapshot={snapshot}
+              snapshot={deferredSnapshot}
               t={t}
               activeSubMode={activeSubMode}
-              onChangeSubMode={setActiveSubMode}
+              onChangeSubMode={(mode) => startTransition(() => setActiveSubMode(mode))}
               onInjectOrder={(cmd) => dispatchCommand(cmd)}
               onTriggerLiveBurstOnStage={handleTriggerLiveBurstOnStage}
             />
@@ -855,28 +866,28 @@ export const App: React.FC = () => {
             <div className="panel-head">
               <h3>{t.tab01.depthTitle}</h3>
               <span className="mono cyan">
-                {locale === "vi" ? "KHỚP" : "FILLS"} {snapshot.metrics.totalFills} ·{" "}
+                {locale === "vi" ? "KHỚP" : "FILLS"} {deferredSnapshot.metrics.totalFills} ·{" "}
                 {locale === "vi" ? "KL" : "VOL"}{" "}
-                {snapshot.metrics.totalVolume.toLocaleString("en-US")}
+                {deferredSnapshot.metrics.totalVolume.toLocaleString("en-US")}
               </span>
             </div>
             <DepthChartSvg
-              bids={snapshot.bids}
-              asks={snapshot.asks}
-              midPrice={snapshot.metrics.midPrice}
-              spreadBps={snapshot.metrics.spreadBps}
+              bids={deferredSnapshot.bids}
+              asks={deferredSnapshot.asks}
+              midPrice={deferredSnapshot.metrics.midPrice}
+              spreadBps={deferredSnapshot.metrics.spreadBps}
             />
           </div>
 
           <div className="panel">
             <div className="panel-head">
               <h3>{t.tab01.tapeTitle}</h3>
-              <span className="mono muted" title={snapshot.tradeTapeSha256}>
-                SHA-256 {snapshot.tradeTapeSha256.slice(0, 16)}...
+              <span className="mono muted" title={deferredSnapshot.tradeTapeSha256}>
+                SHA-256 {deferredSnapshot.tradeTapeSha256.slice(0, 16)}...
               </span>
             </div>
 
-            {snapshot.trades.length === 0 ? (
+            {deferredSnapshot.trades.length === 0 ? (
               <p className="empty-hint">{t.tab01.noTradesYet}</p>
             ) : (
               <div className="table-scroll tape-scroll">
@@ -891,7 +902,7 @@ export const App: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody>
-                    {[...snapshot.trades].slice(-6).reverse().map((tr) => (
+                    {[...deferredSnapshot.trades].slice(-6).reverse().map((tr) => (
                       <tr key={tr.tradeId}>
                         <td className="cyan">{tr.tradeId}</td>
                         <td className={tr.aggressorSide === "BUY" ? "emerald" : "crimson"}>
@@ -911,7 +922,7 @@ export const App: React.FC = () => {
 
             <div className="events-strip">
               <div className="event-pills mono">
-                {[...snapshot.events].slice(-3).reverse().map((ev) => (
+                {[...deferredSnapshot.events].slice(-3).reverse().map((ev) => (
                   <div key={ev.sequence} className="event-line">
                     <span className="cyan">[{ev.eventType}]</span> {ev.orderId} — {ev.detail}
                   </div>

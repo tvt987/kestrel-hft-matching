@@ -4,8 +4,15 @@ import {
   type TextContentTarget,
 } from "../utils/clientPerfTelemetryGuard";
 import { DisposableRegistry } from "./canyonPmremAndPbr";
+import type { HighGpuBloomPipeline } from "./canyonPostprocessing";
 
 export type RenderTier = "high-gpu" | "balanced-swiftshader";
+
+export interface ShadowTierConfig {
+  readonly mapSize: number;
+  readonly type: THREE.ShadowMapType;
+  readonly autoUpdate: boolean;
+}
 
 export interface TvtStageMetrics {
   mode: "threejs";
@@ -35,27 +42,71 @@ declare global {
 const SOFTWARE_GPU_RE =
   /swiftshader|llvmpipe|softpipe|mesa\s+offscreen|microsoft\s+basic\s+render|virtualbox|vmware|swrast/i;
 
-export function detectRenderTier(
+const INTEGRATED_GPU_RE =
+  /intel.*(?:uhd|hd\s+graphics|iris)|mali-|adreno|powervr|videocore|radeon\s+vega\s+[368]\b/i;
+
+export function readGpuRendererStrings(
   gl: WebGLRenderingContext | WebGL2RenderingContext | null
-): RenderTier {
-  if (!gl) return "balanced-swiftshader";
-  let rendererStr = "";
-  let vendorStr = "";
+): { renderer: string; vendor: string } {
+  if (!gl) return { renderer: "", vendor: "" };
+  let renderer = "";
+  let vendor = "";
   try {
     const ext = gl.getExtension("WEBGL_debug_renderer_info");
     if (ext) {
-      rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "");
-      vendorStr = String(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || "");
+      renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || "");
+      vendor = String(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL) || "");
     } else {
-      rendererStr = String(gl.getParameter(gl.RENDERER) || "");
-      vendorStr = String(gl.getParameter(gl.VENDOR) || "");
+      renderer = String(gl.getParameter(gl.RENDERER) || "");
+      vendor = String(gl.getParameter(gl.VENDOR) || "");
     }
   } catch {
     // Fallback if masked
   }
-  return SOFTWARE_GPU_RE.test(rendererStr) || SOFTWARE_GPU_RE.test(vendorStr)
-    ? "balanced-swiftshader"
-    : "high-gpu";
+  return { renderer, vendor };
+}
+
+export function isSoftwareOrIntegratedGpu(rendererStr: string, vendorStr = ""): boolean {
+  return (
+    SOFTWARE_GPU_RE.test(rendererStr) ||
+    SOFTWARE_GPU_RE.test(vendorStr) ||
+    INTEGRATED_GPU_RE.test(rendererStr)
+  );
+}
+
+export function detectRenderTier(
+  gl: WebGLRenderingContext | WebGL2RenderingContext | null
+): RenderTier {
+  if (!gl) return "balanced-swiftshader";
+  const { renderer, vendor } = readGpuRendererStrings(gl);
+  return isSoftwareOrIntegratedGpu(renderer, vendor) ? "balanced-swiftshader" : "high-gpu";
+}
+
+export function resolveShadowConfig(renderTier: RenderTier): ShadowTierConfig {
+  if (renderTier === "high-gpu") {
+    return {
+      mapSize: 1024,
+      type: THREE.PCFSoftShadowMap,
+      autoUpdate: true,
+    };
+  }
+  return {
+    mapSize: 512,
+    type: THREE.BasicShadowMap,
+    autoUpdate: false,
+  };
+}
+
+export function shouldEnableLazyBloom(
+  renderTier: RenderTier,
+  rendererStr = "",
+  vendorStr = ""
+): boolean {
+  if (renderTier !== "high-gpu") return false;
+  if (rendererStr || vendorStr) {
+    return !isSoftwareOrIntegratedGpu(rendererStr, vendorStr);
+  }
+  return true;
 }
 
 const PBR_SLOTS = [
@@ -85,10 +136,24 @@ function isHeroTagged(obj: THREE.Object3D | null): boolean {
   return false;
 }
 
+const LOS_FORWARD = new THREE.Vector3();
+const LOS_WORLD_UP = new THREE.Vector3();
+const LOS_RIGHT = new THREE.Vector3();
+const LOS_UP = new THREE.Vector3();
+const LOS_DIR = new THREE.Vector3();
+const LOS_TARGETS = [
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+  new THREE.Vector3(),
+] as const;
+
 /**
  * Rule 13 5-Ray Hero Frustum Line-of-Sight Stencil:
  * Casts 5 rays from camera.position to [center, center +/- 0.35*R*right, center +/- 0.35*R*up],
  * skipping transparent overlays (opacity < 0.5), verifying >= 4/5 clear hero sightlines.
+ * Zero per-call Vector3 heap allocations.
  */
 export function evaluateHeroLineOfSight(
   scene: THREE.Scene,
@@ -101,19 +166,21 @@ export function evaluateHeroLineOfSight(
   camera.updateMatrixWorld(false);
 
   const camPos = camera.position;
-  const forward = new THREE.Vector3().subVectors(heroAnchor, camPos).normalize();
-  const worldUp = Math.abs(forward.y) > 0.94 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
-  const right = new THREE.Vector3().crossVectors(forward, worldUp).normalize();
-  const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+  LOS_FORWARD.subVectors(heroAnchor, camPos).normalize();
+  if (Math.abs(LOS_FORWARD.y) > 0.94) {
+    LOS_WORLD_UP.set(0, 0, -1);
+  } else {
+    LOS_WORLD_UP.set(0, 1, 0);
+  }
+  LOS_RIGHT.crossVectors(LOS_FORWARD, LOS_WORLD_UP).normalize();
+  LOS_UP.crossVectors(LOS_RIGHT, LOS_FORWARD).normalize();
   const offset = 0.35 * heroRadius;
 
-  const targets = [
-    heroAnchor.clone(),
-    heroAnchor.clone().addScaledVector(right, offset),
-    heroAnchor.clone().addScaledVector(right, -offset),
-    heroAnchor.clone().addScaledVector(up, offset),
-    heroAnchor.clone().addScaledVector(up, -offset),
-  ];
+  LOS_TARGETS[0].copy(heroAnchor);
+  LOS_TARGETS[1].copy(heroAnchor).addScaledVector(LOS_RIGHT, offset);
+  LOS_TARGETS[2].copy(heroAnchor).addScaledVector(LOS_RIGHT, -offset);
+  LOS_TARGETS[3].copy(heroAnchor).addScaledVector(LOS_UP, offset);
+  LOS_TARGETS[4].copy(heroAnchor).addScaledVector(LOS_UP, -offset);
 
   const opaqueMeshes: THREE.Object3D[] = [];
   scene.traverse((obj) => {
@@ -127,11 +194,11 @@ export function evaluateHeroLineOfSight(
   });
 
   let clearHits = 0;
-  const dir = new THREE.Vector3();
-  for (const tgt of targets) {
+  for (let i = 0; i < LOS_TARGETS.length; i++) {
+    const tgt = LOS_TARGETS[i];
     const maxDist = camPos.distanceTo(tgt);
-    dir.subVectors(tgt, camPos).normalize();
-    raycaster.set(camPos, dir);
+    LOS_DIR.subVectors(tgt, camPos).normalize();
+    raycaster.set(camPos, LOS_DIR);
     raycaster.near = 0.1;
     raycaster.far = maxDist + heroRadius * 1.8;
 
@@ -211,6 +278,7 @@ export class CanyonStageRuntime {
   private resizeObserver: ResizeObserver | null = null;
   private intersectionObserver: IntersectionObserver | null = null;
   private reducedMotionQuery: MediaQueryList | null = null;
+  private bloomPipeline: HighGpuBloomPipeline | null = null;
 
   public constructor(opts: CanyonStageRuntimeOptions) {
     this.container = opts.container;
@@ -231,17 +299,16 @@ export class CanyonStageRuntime {
       typeof WebGL2RenderingContext !== "undefined" && rawGl instanceof WebGL2RenderingContext
         ? rawGl
         : null;
+    const gpuStrings = readGpuRendererStrings(rawGl);
     this.renderTier = detectRenderTier(rawGl);
+    const shadowCfg = resolveShadowConfig(this.renderTier);
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.autoUpdate = false;
-    this.renderer.shadowMap.needsUpdate = true;
-    this.renderer.shadowMap.type =
-      this.renderTier === "high-gpu" ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-    this.renderer.shadowMap.autoUpdate = this.renderTier === "high-gpu";
+    this.renderer.shadowMap.type = shadowCfg.type;
+    this.renderer.shadowMap.autoUpdate = shadowCfg.autoUpdate;
     this.renderer.shadowMap.needsUpdate = true;
 
     this.telemetryGuard = new ClientPerfTelemetryGuard({
@@ -262,10 +329,30 @@ export class CanyonStageRuntime {
 
     this.resize(true);
     this.attachObservers();
+
+    // Lazy dynamic postprocessing bloom strictly on discrete high-gpu tier
+    // (100% bypassed on SwiftShader / integrated GPUs so zero bloom chunk is fetched or run).
+    if (shouldEnableLazyBloom(this.renderTier, gpuStrings.renderer, gpuStrings.vendor)) {
+      void import("./canyonPostprocessing")
+        .then((mod) => {
+          if (this.isDisposed) return;
+          this.bloomPipeline = mod.createHighGpuBloomPipeline(
+            this.renderer,
+            this.scene,
+            this.camera,
+            this.lastWidth || 960,
+            this.lastHeight || 600,
+            this.lastDpr || 1
+          );
+        })
+        .catch(() => {
+          this.bloomPipeline = null;
+        });
+    }
   }
 
   public get shadowMapSize(): number {
-    return this.renderTier === "high-gpu" ? 2048 : 512;
+    return resolveShadowConfig(this.renderTier).mapSize;
   }
 
   /** Dirty-guarded resize: skips framebuffer reallocation when dimensions & DPR are unchanged. */
@@ -288,6 +375,7 @@ export class CanyonStageRuntime {
 
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
+    this.bloomPipeline?.resize(width, height, dpr);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.invalidateShadows();
@@ -449,7 +537,11 @@ export class CanyonStageRuntime {
     }
 
     this.frameCallback?.(advanceClock ? dt : 0, this.elapsedSec);
-    this.renderer.render(this.scene, this.camera);
+    if (this.bloomPipeline) {
+      this.bloomPipeline.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (!skipShadowBakeSample) {
       this.telemetryGuard.endFrame();
@@ -636,6 +728,10 @@ export class CanyonStageRuntime {
     this.intersectionObserver?.disconnect();
 
     this.telemetryGuard.dispose();
+    if (this.bloomPipeline) {
+      this.bloomPipeline.dispose();
+      this.bloomPipeline = null;
+    }
     this.registry.disposeAll();
 
     this.scene.traverse((obj) => {

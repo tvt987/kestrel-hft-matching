@@ -8,10 +8,27 @@ export default defineConfig({
     target: "es2022",
     sourcemap: false,
     chunkSizeWarningLimit: 600,
+    modulePreload: {
+      resolveDependencies(_filename, deps) {
+        return deps.filter((dep) => {
+          const norm = dep.split("\\").join("/");
+          return !/(ProjectDocsDrawer|workbench-deep|postprocessing|three-postprocessing)/i.test(
+            norm
+          );
+        });
+      },
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {
           const norm = id.split("\\").join("/");
+          if (
+            norm.includes("node_modules/three/examples/jsm/postprocessing") ||
+            norm.includes("node_modules/three/examples/jsm/shaders") ||
+            norm.includes("/src/graphics/canyonPostprocessing")
+          ) {
+            return "three-postprocessing";
+          }
           if (norm.includes("node_modules/three")) {
             return "vendor-three";
           }

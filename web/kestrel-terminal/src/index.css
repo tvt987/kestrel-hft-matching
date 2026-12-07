@@ -356,18 +356,154 @@ body {
   color: #0369a1;
 }
 
-.lighting-toggle-btn {
-  background: rgba(9, 13, 18, 0.90);
-  border: 1px solid rgba(34, 211, 238, 0.45);
-  color: #67e8f9;
-  padding: 5px 9px;
+.stage-utility-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  padding: 3px;
   border-radius: 7px;
+  background: rgba(9, 13, 18, 0.90);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  pointer-events: auto;
+}
+
+.canyon-stage-wrap.daylight .stage-utility-cluster {
+  background: rgba(248, 250, 252, 0.94);
+  border-color: rgba(51, 65, 85, 0.25);
+}
+
+.hud-tour-btn,
+.hud-sound-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hud-tour-btn.active {
+  background: rgba(251, 191, 36, 0.20);
+  border-color: rgba(251, 191, 36, 0.68);
+  color: #fde68a;
+}
+
+.hud-sound-btn.active {
+  background: rgba(16, 185, 129, 0.20);
+  border-color: rgba(16, 185, 129, 0.65);
+  color: #6ee7b7;
+}
+
+.canyon-stage-wrap.daylight .hud-tour-btn.active {
+  background: rgba(217, 119, 6, 0.16);
+  border-color: rgba(180, 83, 9, 0.58);
+  color: #92400e;
+}
+
+.canyon-stage-wrap.daylight .hud-sound-btn.active {
+  background: rgba(4, 120, 87, 0.16);
+  border-color: rgba(4, 120, 87, 0.58);
+  color: #047857;
+}
+
+.lighting-toggle-btn {
+  background: rgba(34, 211, 238, 0.10);
+  border: 1px solid rgba(34, 211, 238, 0.36);
+  color: #67e8f9;
+  padding: 4px 8px;
+  border-radius: 5px;
 }
 
 .canyon-stage-wrap.daylight .lighting-toggle-btn {
-  background: rgba(248, 250, 252, 0.94);
-  border-color: rgba(2, 132, 199, 0.50);
+  background: rgba(2, 132, 199, 0.10);
+  border-color: rgba(2, 132, 199, 0.42);
   color: #0369a1;
+}
+
+.hud-tour-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(9, 13, 18, 0.92);
+  border: 1px solid rgba(251, 191, 36, 0.58);
+  color: #fde68a;
+  font-size: 0.65rem;
+  font-weight: 600;
+  pointer-events: auto;
+  max-width: 100%;
+}
+
+.canyon-stage-wrap.daylight .hud-tour-pill {
+  background: rgba(248, 250, 252, 0.95);
+  border-color: rgba(180, 83, 9, 0.52);
+  color: #92400e;
+}
+
+.hud-tour-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(251, 191, 36, 0.22);
+  color: #fbbf24;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.canyon-stage-wrap.daylight .hud-tour-badge {
+  background: rgba(217, 119, 6, 0.16);
+  color: #b45309;
+}
+
+.hud-tour-title {
+  color: #f8fafc;
+  white-space: nowrap;
+}
+
+.canyon-stage-wrap.daylight .hud-tour-title {
+  color: #0f172a;
+}
+
+.hud-tour-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.hud-tour-pip {
+  width: 19px;
+  height: 19px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(15, 23, 42, 0.85);
+  color: #cbd5e1;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+}
+
+.hud-tour-pip.active,
+.hud-tour-pip:hover {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.24);
+  color: #fde68a;
+}
+
+.canyon-stage-wrap.daylight .hud-tour-pip {
+  background: #ffffff;
+  color: #334155;
+  border-color: rgba(51, 65, 85, 0.28);
+}
+
+.canyon-stage-wrap.daylight .hud-tour-pip.active,
+.canyon-stage-wrap.daylight .hud-tour-pip:hover {
+  border-color: #b45309;
+  background: rgba(217, 119, 6, 0.16);
+  color: #92400e;
 }
 
 .hud-status-pill {
@@ -2244,11 +2380,13 @@ body {
     white-space: normal;
   }
   .stage-mode-group,
+  .stage-utility-cluster,
   .hud-zoom-cluster {
     width: 100%;
     justify-content: flex-start;
   }
   .hud-status-pill,
+  .hud-tour-title,
   .stage-hint-chip {
     white-space: normal;
   }

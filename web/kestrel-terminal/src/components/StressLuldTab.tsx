@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { startTransition, useDeferredValue, useMemo, useState } from "react";
 import { executeStressBurst } from "../engine/matchingEngine";
 import type { TranslationBundle } from "../i18n/translations";
 
@@ -13,17 +13,23 @@ const StressLuldTab: React.FC<StressLuldTabProps> = ({ symbol, t }) => {
   const [luldBandBps, setLuldBandBps] = useState(500);
   const [flashCrashShock, setFlashCrashShock] = useState(false);
 
+  const dSymbol = useDeferredValue(symbol);
+  const dOrderCount = useDeferredValue(orderCount);
+  const dSeed = useDeferredValue(seed);
+  const dLuldBandBps = useDeferredValue(luldBandBps);
+  const dFlashCrashShock = useDeferredValue(flashCrashShock);
+
   const result = useMemo(
     () =>
       executeStressBurst({
-        symbol,
-        orderCount,
-        seed,
+        symbol: dSymbol,
+        orderCount: dOrderCount,
+        seed: dSeed,
         luldEnabled: true,
-        luldBandBps,
-        flashCrashShock,
+        luldBandBps: dLuldBandBps,
+        flashCrashShock: dFlashCrashShock,
       }),
-    [symbol, orderCount, seed, luldBandBps, flashCrashShock]
+    [dSymbol, dOrderCount, dSeed, dLuldBandBps, dFlashCrashShock]
   );
 
   // Price Trajectory & LULD Band SVG
@@ -62,24 +68,28 @@ const StressLuldTab: React.FC<StressLuldTabProps> = ({ symbol, t }) => {
           <button
             type="button"
             className="btn-primary"
-            onClick={() => {
-              setOrderCount(10000);
-              setSeed(20260401);
-              setLuldBandBps(500);
-              setFlashCrashShock(false);
-            }}
+            onClick={() =>
+              startTransition(() => {
+                setOrderCount(10000);
+                setSeed(20260401);
+                setLuldBandBps(500);
+                setFlashCrashShock(false);
+              })
+            }
           >
             {t.tab03.runNormal}
           </button>
           <button
             type="button"
             className="btn-danger"
-            onClick={() => {
-              setOrderCount(2000);
-              setSeed(20260401);
-              setLuldBandBps(500);
-              setFlashCrashShock(true);
-            }}
+            onClick={() =>
+              startTransition(() => {
+                setOrderCount(2000);
+                setSeed(20260401);
+                setLuldBandBps(500);
+                setFlashCrashShock(true);
+              })
+            }
           >
             {t.tab03.runFlashCrash}
           </button>

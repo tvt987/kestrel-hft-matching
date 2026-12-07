@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { startTransition, useDeferredValue, useMemo, useState } from "react";
 import { analyzeTickToTrade, type ArchitectureLatencyProfile } from "../engine/latencyEngine";
 import type { TranslationBundle } from "../i18n/translations";
 
@@ -20,9 +20,20 @@ const LatencyTab: React.FC<LatencyTabProps> = ({ t }) => {
   const [payloadBytes, setPayloadBytes] = useState(128);
   const [selectedProfileId, setSelectedProfileId] = useState<ArchitectureLatencyProfile["profileId"]>("SOLARFLARE_BYPASS");
 
+  const dLoadFactor = useDeferredValue(loadFactor);
+  const dRingSize = useDeferredValue(ringSize);
+  const dZeroAllocPool = useDeferredValue(zeroAllocPool);
+  const dPayloadBytes = useDeferredValue(payloadBytes);
+
   const analysis = useMemo(
-    () => analyzeTickToTrade({ loadFactor, ringBufferSize: ringSize, zeroAllocPool, payloadBytes }),
-    [loadFactor, ringSize, zeroAllocPool, payloadBytes]
+    () =>
+      analyzeTickToTrade({
+        loadFactor: dLoadFactor,
+        ringBufferSize: dRingSize,
+        zeroAllocPool: dZeroAllocPool,
+        payloadBytes: dPayloadBytes,
+      }),
+    [dLoadFactor, dRingSize, dZeroAllocPool, dPayloadBytes]
   );
 
   const selectedProfile =
@@ -116,14 +127,14 @@ const LatencyTab: React.FC<LatencyTabProps> = ({ t }) => {
             <button
               type="button"
               className={`seg-btn ${zeroAllocPool ? "active" : ""}`}
-              onClick={() => setZeroAllocPool(true)}
+              onClick={() => startTransition(() => setZeroAllocPool(true))}
             >
               {t.tab02.zeroAlloc}
             </button>
             <button
               type="button"
               className={`seg-btn ${!zeroAllocPool ? "active crimson" : ""}`}
-              onClick={() => setZeroAllocPool(false)}
+              onClick={() => startTransition(() => setZeroAllocPool(false))}
             >
               {t.tab02.managedGc}
             </button>

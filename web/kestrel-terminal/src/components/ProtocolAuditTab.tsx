@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { startTransition, useDeferredValue, useMemo, useState } from "react";
 import { analyzeTickToTrade } from "../engine/latencyEngine";
 import type { MatchSnapshot, OrderCommand } from "../engine/matchingEngine";
 import { encodeFix44, encodeItchAddOrder, encodeItchTradingAction, parseProtocolPayload } from "../engine/protocolCodec";
@@ -33,12 +33,16 @@ const ProtocolAuditTab: React.FC<ProtocolAuditTabProps> = ({ snapshot, t, onInje
   const [payload, setPayload] = useState(FIX_PRESET_NEW);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const parsed = useMemo(() => parseProtocolPayload(payload, mode, true), [payload, mode]);
+  const dPayload = useDeferredValue(payload);
+  const dMode = useDeferredValue(mode);
+  const parsed = useMemo(() => parseProtocolPayload(dPayload, dMode, true), [dPayload, dMode]);
 
   const selectPreset = (nextMode: "FIX_4_4" | "ITCH_5_0", nextPayload: string) => {
-    setMode(nextMode);
-    setPayload(nextPayload);
-    setStatusNotice(null);
+    startTransition(() => {
+      setMode(nextMode);
+      setPayload(nextPayload);
+      setStatusNotice(null);
+    });
   };
 
   const handleExportAudit = () => {

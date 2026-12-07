@@ -44,6 +44,9 @@ export interface TranslationBundle {
     phaseSpreadTight: string;
     autoCycleOn: string;
     autoCycleOff: string;
+    tourLabel: string;
+    soundOff: string;
+    soundOn: string;
   };
   tab01: {
     canyonTitle: string;
@@ -244,6 +247,9 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       phaseSpreadTight: "Spread Tight",
       autoCycleOn: "Auto: ON",
       autoCycleOff: "Auto: OFF",
+      tourLabel: "Tour",
+      soundOff: "Sound: OFF",
+      soundOn: "Sound: ON",
     },
     tab01: {
       canyonTitle: "3D L3 ORDERBOOK LIQUIDITY CANYON & 420NS FPGA BRIDGE",
@@ -442,6 +448,9 @@ export const TRANSLATIONS: Record<Locale, TranslationBundle> = {
       phaseSpreadTight: "Khóa Spread 0.1 bps",
       autoCycleOn: "Tự Động: BẬT",
       autoCycleOff: "Tự Động: TẮT",
+      tourLabel: "Tham Quan",
+      soundOff: "Âm Thanh: TẮT",
+      soundOn: "Âm Thanh: BẬT",
     },
     tab01: {
       canyonTitle: "HẺM NÚI THANH KHOẢN SỔ LỆNH L3 3D & CẦU QUANG FPGA 420NS",

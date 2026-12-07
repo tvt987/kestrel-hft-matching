@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { startTransition, useDeferredValue, useMemo, useRef, useState } from "react";
 import { ChaosSloStressEngine } from "../engine/chaosSloStressEngine";
 import type { MatchSnapshot, OrderCommand } from "../engine/matchingEngine";
 import type { TranslationBundle } from "../i18n/translations";
@@ -41,57 +41,67 @@ const DeepWorkbench: React.FC<DeepWorkbenchProps> = ({
   const [extraBursts, setExtraBursts] = useState(0);
   const simClockRef = useRef(10_000);
 
+  // Defer heavy 10k+ sample HDR histogram & chaos SLO batch computations so range sliders stay <16ms INP
+  const dBaseLatencyNs = useDeferredValue(baseLatencyNs);
+  const dNoisyNeighbor = useDeferredValue(noisyNeighbor);
+  const dThermalThrottle = useDeferredValue(thermalThrottle);
+  const dPartitionActive = useDeferredValue(partitionActive);
+  const dSloBudgetNs = useDeferredValue(sloBudgetNs);
+  const dExtraBursts = useDeferredValue(extraBursts);
+
   const hdrEval = useMemo(() => {
     const engine = new ChaosSloStressEngine(
       0x20261205,
-      { sloTarget: 0.999, latencyBudgetUs: sloBudgetNs, windowHours: 720 },
+      { sloTarget: 0.999, latencyBudgetUs: dSloBudgetNs, windowHours: 720 },
       {
-        baseLatencyUs: baseLatencyNs,
-        jitterUs: Math.max(25, Math.round(baseLatencyNs * 0.14)),
-        packetLossRate: partitionActive ? 0.03 : 0.0,
+        baseLatencyUs: dBaseLatencyNs,
+        jitterUs: Math.max(25, Math.round(dBaseLatencyNs * 0.14)),
+        packetLossRate: dPartitionActive ? 0.03 : 0.0,
         maxRetries: 2,
         retryTimeoutUs: 14_000,
-        networkPartitionActive: partitionActive,
-        partitionBlastPct: partitionActive ? 0.18 : 0,
-        thermalThrottlePct: thermalThrottle,
-        noisyNeighborIntensity: noisyNeighbor,
+        networkPartitionActive: dPartitionActive,
+        partitionBlastPct: dPartitionActive ? 0.18 : 0,
+        thermalThrottlePct: dThermalThrottle,
+        noisyNeighborIntensity: dNoisyNeighbor,
       }
     );
-    const totalSamples = 10_000 + extraBursts * 5_000;
+    const totalSamples = 10_000 + dExtraBursts * 5_000;
     engine.simulateBatch(totalSamples, simClockRef.current);
     return {
       snap: engine.getSnapshot(),
       bins: engine.getDecadeBinsNs(),
     };
-  }, [baseLatencyNs, noisyNeighbor, thermalThrottle, partitionActive, sloBudgetNs, extraBursts]);
+  }, [dBaseLatencyNs, dNoisyNeighbor, dThermalThrottle, dPartitionActive, dSloBudgetNs, dExtraBursts]);
 
   const applyPreset = (kind: "fpga" | "bypass" | "neighbor" | "partition") => {
     simClockRef.current += 2_500;
-    if (kind === "fpga") {
-      setBaseLatencyNs(420);
-      setNoisyNeighbor(0.06);
-      setThermalThrottle(0.0);
-      setPartitionActive(false);
-      setSloBudgetNs(2500);
-    } else if (kind === "bypass") {
-      setBaseLatencyNs(1900);
-      setNoisyNeighbor(0.14);
-      setThermalThrottle(0.05);
-      setPartitionActive(false);
-      setSloBudgetNs(5000);
-    } else if (kind === "neighbor") {
-      setBaseLatencyNs(1900);
-      setNoisyNeighbor(0.76);
-      setThermalThrottle(0.28);
-      setPartitionActive(false);
-      setSloBudgetNs(3500);
-    } else {
-      setBaseLatencyNs(4200);
-      setNoisyNeighbor(0.65);
-      setThermalThrottle(0.35);
-      setPartitionActive(true);
-      setSloBudgetNs(2500);
-    }
+    startTransition(() => {
+      if (kind === "fpga") {
+        setBaseLatencyNs(420);
+        setNoisyNeighbor(0.06);
+        setThermalThrottle(0.0);
+        setPartitionActive(false);
+        setSloBudgetNs(2500);
+      } else if (kind === "bypass") {
+        setBaseLatencyNs(1900);
+        setNoisyNeighbor(0.14);
+        setThermalThrottle(0.05);
+        setPartitionActive(false);
+        setSloBudgetNs(5000);
+      } else if (kind === "neighbor") {
+        setBaseLatencyNs(1900);
+        setNoisyNeighbor(0.76);
+        setThermalThrottle(0.28);
+        setPartitionActive(false);
+        setSloBudgetNs(3500);
+      } else {
+        setBaseLatencyNs(4200);
+        setNoisyNeighbor(0.65);
+        setThermalThrottle(0.35);
+        setPartitionActive(true);
+        setSloBudgetNs(2500);
+      }
+    });
   };
 
   const maxBinPct = Math.max(10, ...hdrEval.bins.map((b) => b.sharePct));
@@ -182,7 +192,7 @@ const DeepWorkbench: React.FC<DeepWorkbenchProps> = ({
                 className="btn-primary"
                 onClick={() => {
                   simClockRef.current += 1_000;
-                  setExtraBursts((n) => n + 1);
+                  startTransition(() => setExtraBursts((n) => n + 1));
                 }}
               >
                 {t.hdrChaos.btnSimulateBurst}
@@ -191,7 +201,7 @@ const DeepWorkbench: React.FC<DeepWorkbenchProps> = ({
                 <button
                   type="button"
                   className="btn-ghost"
-                  onClick={() => setExtraBursts(0)}
+                  onClick={() => startTransition(() => setExtraBursts(0))}
                 >
                   {t.hdrChaos.btnResetHist}
                 </button>

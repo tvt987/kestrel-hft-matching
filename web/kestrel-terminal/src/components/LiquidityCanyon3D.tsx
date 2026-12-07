@@ -29,6 +29,19 @@ import {
   type TradingActivityDirectorState,
   type TradingActivityPhaseId,
 } from "../engines/tradingActivityDirector";
+import { KestrelAudioFoley } from "../engines/kestrelAudioFoley";
+import {
+  KESTREL_GUIDED_TOUR_STOPS,
+  advanceGuidedTour,
+  cancelGuidedTour,
+  createGuidedTourState,
+  evaluateGuidedTourPose,
+  getGuidedTourStop,
+  jumpToGuidedTourStop,
+  startGuidedTour,
+  type GuidedTourState,
+  type MutableVec3Tuple,
+} from "../engines/kestrelGuidedTour";
 
 export type CameraPreset = "CANYON" | "XRAY" | "PIPELINE";
 export type LightingMode = "aurora-dark" | "cleanroom-daylight";
@@ -51,6 +64,7 @@ interface LiquidityCanyon3DProps {
   lightingMode: LightingMode;
   locale?: "en" | "vi";
   paused?: boolean;
+  docsOpen?: boolean;
   resetSignal?: number;
   selectedPriceTicks?: number | null;
   onSelectTower?: (tower: SelectedTowerInfo) => void;
@@ -82,6 +96,9 @@ interface LiquidityCanyon3DProps {
     phaseSpreadTight: string;
     autoCycleOn: string;
     autoCycleOff: string;
+    tourLabel: string;
+    soundOff: string;
+    soundOn: string;
   };
 }
 
@@ -328,6 +345,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   lightingMode,
   locale = "en",
   paused = false,
+  docsOpen = false,
   resetSignal = 0,
   selectedPriceTicks = null,
   onSelectTower,
@@ -349,6 +367,14 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   );
   const [activePhase, setActivePhase] = useState<TradingActivityPhaseId>("market-make");
   const [autoCycle, setAutoCycle] = useState<boolean>(true);
+
+  const tourStateRef = useRef<GuidedTourState>(createGuidedTourState());
+  const [tourActive, setTourActive] = useState<boolean>(false);
+  const [tourStopIndex, setTourStopIndex] = useState<number>(0);
+
+  const audioFoleyRef = useRef<KestrelAudioFoley | null>(null);
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(false);
+  const bookThroughputNormRef = useRef<number>(0.45);
 
   const stateRef = useRef({
     bids,
@@ -374,12 +400,24 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   if (tradeCount !== prevTradeCountRef.current) {
     prevTradeCountRef.current = tradeCount;
     sweepPulseRef.current = 1.0;
+    audioFoleyRef.current?.triggerSweepPulse(0.92);
+  }
+
+  const prevLuldHaltedRef = useRef(luldHalted);
+  if (luldHalted !== prevLuldHaltedRef.current) {
+    prevLuldHaltedRef.current = luldHalted;
+    audioFoleyRef.current?.notifyPhaseTransition(
+      luldHalted ? "kill-switch" : directorRef.current.phase,
+      luldHalted
+    );
   }
 
   const runtimeRef = useRef<CanyonStageRuntime | null>(null);
   const syncSceneRef = useRef<((reason: "book" | "lighting" | "view") => void) | null>(null);
   const adjustZoomRef = useRef<((deltaScale: number) => void) | null>(null);
   const resetViewRef = useRef<(() => void) | null>(null);
+  const startTourRef = useRef<((stopIdx?: number) => void) | null>(null);
+  const cancelTourRef = useRef<(() => void) | null>(null);
 
   const handleSelectActivityPhase = (phaseId: TradingActivityPhaseId) => {
     const next = selectTradingPhase(directorRef.current, phaseId, false);
@@ -387,6 +425,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
     setActivePhase(next.phase);
     setAutoCycle(next.autoCycle);
     sweepPulseRef.current = phaseId === "sweep-burst" ? 1.0 : phaseId === "spread-tight" ? 0.65 : 0.45;
+    audioFoleyRef.current?.notifyPhaseTransition(next.phase, stateRef.current.luldHalted);
     runtimeRef.current?.requestWakeFrame();
   };
 
@@ -395,6 +434,28 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
     directorRef.current = next;
     setAutoCycle(next.autoCycle);
     runtimeRef.current?.requestWakeFrame();
+  };
+
+  const handleToggleTour = () => {
+    if (tourStateRef.current.active) {
+      cancelTourRef.current?.();
+    } else {
+      startTourRef.current?.();
+    }
+  };
+
+  const handleJumpTourStop = (stopIdx: number) => {
+    startTourRef.current?.(stopIdx);
+  };
+
+  const handleToggleSound = () => {
+    const next = audioFoleyRef.current?.toggle() ?? false;
+    setSoundEnabled(next);
+  };
+
+  const handlePresetButtonClick = (preset: CameraPreset) => {
+    cancelTourRef.current?.();
+    onChangeCameraPreset?.(preset);
   };
 
   useEffect(() => {
@@ -411,7 +472,12 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
 
   useEffect(() => {
     runtimeRef.current?.setUserPaused(paused);
+    audioFoleyRef.current?.setUserPaused(paused);
   }, [paused]);
+
+  useEffect(() => {
+    audioFoleyRef.current?.setDocsOpen(docsOpen);
+  }, [docsOpen]);
 
   useEffect(() => {
     if (resetSignal > 0) {
@@ -851,6 +917,12 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       populateSide(true, curBids);
       populateSide(false, curAsks);
 
+      // Update normalized book throughput metric for procedural audio foley cadence
+      let bookVol = 0;
+      for (let i = 0; i < curBids.length && i < 8; i++) bookVol += curBids[i].totalQty;
+      for (let i = 0; i < curAsks.length && i < 8; i++) bookVol += curAsks[i].totalQty;
+      bookThroughputNormRef.current = Math.min(1.0, Math.max(0.18, bookVol / 6500));
+
       towerInstanced.instanceMatrix.needsUpdate = true;
       crystalInstanced.instanceMatrix.needsUpdate = true;
       socketInstanced.instanceMatrix.needsUpdate = true;
@@ -865,6 +937,8 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
 
     rebuildCanyonInstances();
 
+    const bgColor = new THREE.Color("#090D12");
+    scene.background = bgColor;
     let daylightMix = stateRef.current.lightingMode === "cleanroom-daylight" ? 1 : 0;
 
     const applyLightingVisuals = () => {
@@ -872,7 +946,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       const isDay = mode === "cleanroom-daylight";
       daylightMix = isDay ? 1 : 0;
       const changed = pmremRig.applyMode(scene, mode);
-      scene.background = new THREE.Color(isDay ? "#E9EFF6" : "#090D12");
+      bgColor.set(isDay ? "#E9EFF6" : "#090D12");
       runtime.renderer.toneMappingExposure = isDay ? 1.02 : 1.08;
       keyLight.intensity = isDay ? 2.65 : 2.35;
       keyLight.color.setHex(isDay ? 0xffffff : 0xe2f2ff);
@@ -895,6 +969,12 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       runtime.requestWakeFrame();
     };
 
+    // Wave 19G Opt-In Procedural Web Audio HFT Foley (muted by default -> zero AudioContext at T=0)
+    const audioFoley = new KestrelAudioFoley();
+    audioFoley.setUserPaused(paused);
+    audioFoley.setDocsOpen(docsOpen);
+    audioFoleyRef.current = audioFoley;
+
     // Orbit drag + Modifier-Gated Wheel Zoom (Rule 12: bareWheelPrevented === 0!)
     let dragging = false;
     let downX = 0;
@@ -905,12 +985,58 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
     let pitchOffset = 0;
     let zoomScale = 1.0;
 
+    const desiredPos = new THREE.Vector3();
+    const currentLook = new THREE.Vector3(...CAMERA_PRESETS.CANYON.look);
+    const targetLook = new THREE.Vector3();
+    const calloutProj = new THREE.Vector3();
+    const pickNdc = new THREE.Vector2();
+    const tourOutPos: MutableVec3Tuple = [0, 0, 0];
+    const tourOutLook: MutableVec3Tuple = [0, 0, 0];
+
+    const cancelActiveTour = () => {
+      if (!tourStateRef.current.active) return;
+      tourStateRef.current = cancelGuidedTour(tourStateRef.current);
+      setTourActive(false);
+      runtime.requestWakeFrame();
+    };
+
+    cancelTourRef.current = cancelActiveTour;
+
+    startTourRef.current = (stopIdx) => {
+      yawOffset = 0;
+      pitchOffset = 0;
+      zoomScale = 1.0;
+      const curPos: [number, number, number] = [
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+      ];
+      const curLook: [number, number, number] = [currentLook.x, currentLook.y, currentLook.z];
+      const nextTour =
+        typeof stopIdx === "number"
+          ? jumpToGuidedTourStop(tourStateRef.current, stopIdx, curPos, curLook)
+          : startGuidedTour(curPos, curLook, 0);
+      tourStateRef.current = nextTour;
+      setTourActive(true);
+      setTourStopIndex(nextTour.stopIndex);
+      if (directorRef.current.autoCycle) {
+        const stopPhase = getGuidedTourStop(nextTour.stopIndex).recommendedPhase;
+        directorRef.current = selectTradingPhase(directorRef.current, stopPhase, true);
+        setActivePhase(stopPhase);
+        audioFoley.notifyPhaseTransition(stopPhase, stateRef.current.luldHalted);
+      }
+      sweepPulseRef.current = Math.max(sweepPulseRef.current, 0.92);
+      runtime.requestWakeFrame();
+    };
+
     adjustZoomRef.current = (delta) => {
+      cancelActiveTour();
       zoomScale = Math.min(1.55, Math.max(0.58, zoomScale + delta));
       runtime.requestWakeFrame();
     };
 
     resetViewRef.current = () => {
+      cancelActiveTour();
       yawOffset = 0;
       pitchOffset = 0;
       zoomScale = 1.0;
@@ -927,6 +1053,9 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
 
     const onPointerMove = (ev: PointerEvent) => {
       if (!dragging) return;
+      if (tourStateRef.current.active && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 4) {
+        cancelActiveTour();
+      }
       yawOffset += (ev.clientX - lastX) * 0.0075;
       pitchOffset = Math.max(-2.2, Math.min(3.2, pitchOffset + (ev.clientY - lastY) * 0.018));
       lastX = ev.clientX;
@@ -941,11 +1070,11 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       if (moved < 6) {
         // Direct 3D Raycast click on Crystalline Liquidity Canyon Tower
         const rect = canvas.getBoundingClientRect();
-        const ndc = new THREE.Vector2(
+        pickNdc.set(
           ((ev.clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
           -((ev.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1
         );
-        runtime.raycaster.setFromCamera(ndc, camera);
+        runtime.raycaster.setFromCamera(pickNdc, camera);
         runtime.raycaster.near = 0.1;
         runtime.raycaster.far = 60;
         const hits = runtime.raycaster.intersectObject(towerInstanced, false);
@@ -953,6 +1082,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
           const meta = towerMetas[hits[0].instanceId];
           if (meta) {
             sweepPulseRef.current = 0.85;
+            audioFoley.triggerSweepPulse(0.65);
             stateRef.current.onSelectTower?.({
               side: meta.side,
               priceTicks: meta.priceTicks,
@@ -970,6 +1100,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
     const onWheel = (ev: WheelEvent) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey) {
         ev.preventDefault();
+        cancelActiveTour();
         const step = ev.deltaY > 0 ? 0.09 : -0.09;
         zoomScale = Math.min(1.55, Math.max(0.58, zoomScale + step));
         runtime.requestWakeFrame();
@@ -981,10 +1112,6 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
     window.addEventListener("pointerup", onPointerUp);
     canvas.addEventListener("wheel", onWheel, { passive: false });
 
-    const desiredPos = new THREE.Vector3();
-    const currentLook = new THREE.Vector3(...CAMERA_PRESETS.CANYON.look);
-    const targetLook = new THREE.Vector3();
-    const calloutProj = new THREE.Vector3();
     let cutawayMix = stateRef.current.cameraPreset === "XRAY" ? 1 : 0;
 
     runtime.start((dt, elapsedSec) => {
@@ -1000,21 +1127,34 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       cutawayMix += ((st.cameraPreset === "XRAY" ? 1 : 0) - cutawayMix) * damp;
       sweepPulseRef.current = Math.max(0, sweepPulseRef.current - dt * 0.95);
 
-      const preset = CAMERA_PRESETS[st.cameraPreset];
-      const baseRadius = Math.hypot(preset.pos[0], preset.pos[2]) * zoomScale;
-      const gentleDrift = Math.sin(elapsedSec * 0.24) * 0.025;
-      const angle = Math.atan2(preset.pos[0], preset.pos[2]) + yawOffset + gentleDrift;
+      if (tourStateRef.current.active) {
+        const prevTour = tourStateRef.current;
+        const nextTour = advanceGuidedTour(prevTour, dt);
+        tourStateRef.current = nextTour;
+        if (nextTour.stopIndex !== prevTour.stopIndex) {
+          setTourStopIndex(nextTour.stopIndex);
+        }
+        evaluateGuidedTourPose(nextTour, elapsedSec, tourOutPos, tourOutLook);
+        camera.position.set(tourOutPos[0], tourOutPos[1], tourOutPos[2]);
+        currentLook.set(tourOutLook[0], tourOutLook[1], tourOutLook[2]);
+        camera.lookAt(currentLook);
+      } else {
+        const preset = CAMERA_PRESETS[st.cameraPreset];
+        const baseRadius = Math.hypot(preset.pos[0], preset.pos[2]) * zoomScale;
+        const gentleDrift = Math.sin(elapsedSec * 0.24) * 0.025;
+        const angle = Math.atan2(preset.pos[0], preset.pos[2]) + yawOffset + gentleDrift;
 
-      desiredPos.set(
-        Math.sin(angle) * baseRadius,
-        Math.max(1.8, preset.pos[1] * zoomScale + pitchOffset),
-        Math.cos(angle) * baseRadius
-      );
-      camera.position.lerp(desiredPos, damp);
+        desiredPos.set(
+          Math.sin(angle) * baseRadius,
+          Math.max(1.8, preset.pos[1] * zoomScale + pitchOffset),
+          Math.cos(angle) * baseRadius
+        );
+        camera.position.lerp(desiredPos, damp);
 
-      targetLook.set(preset.look[0], preset.look[1], preset.look[2]);
-      currentLook.lerp(targetLook, damp);
-      camera.lookAt(currentLook);
+        targetLook.set(preset.look[0], preset.look[1], preset.look[2]);
+        currentLook.lerp(targetLook, damp);
+        camera.lookAt(currentLook);
+      }
 
       statorMesh.rotation.y = elapsedSec * 0.42;
 
@@ -1024,6 +1164,7 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       directorRef.current = nextDirector;
       if (nextDirector.phase !== prevDirector.phase) {
         setActivePhase(nextDirector.phase);
+        audioFoley.notifyPhaseTransition(nextDirector.phase, st.luldHalted);
       }
 
       const choreography = computeChoreographyTargets(nextDirector.phase, st.luldHalted);
@@ -1031,6 +1172,13 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
 
       const haltedVal = st.luldHalted || choreography.killSwitchShieldActive ? 1.0 : 0.0;
       const burstVal = Math.max(sweepPulseRef.current, choreography.sweepShaderBoost);
+
+      audioFoley.tick(dt, {
+        phase: nextDirector.phase,
+        luldHalted: st.luldHalted,
+        throughputNorm: bookThroughputNormRef.current,
+        sweepBurst: burstVal,
+      });
 
       towerMat.uniforms.uTime.value = elapsedSec;
       towerMat.uniforms.uDaylightMix.value = daylightMix;
@@ -1081,13 +1229,17 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
       syncSceneRef.current = null;
       adjustZoomRef.current = null;
       resetViewRef.current = null;
+      startTourRef.current = null;
+      cancelTourRef.current = null;
       runtimeRef.current = null;
+      audioFoleyRef.current = null;
 
       canvas.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("wheel", onWheel);
 
+      audioFoley.dispose();
       pmremRig.dispose();
       runtime.dispose();
       // Explicit cleanup markers for SAST/contract guards: renderer.dispose() & container.replaceChildren()
@@ -1111,6 +1263,10 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
   const activePhaseDesc = getTradingPhaseDescriptor(effectivePhaseId);
   const activePhaseTelemetry =
     locale === "vi" ? activePhaseDesc.viTelemetry : activePhaseDesc.enTelemetry;
+  const activeTourStop = getGuidedTourStop(tourStopIndex);
+  const activeTourTitle = (
+    locale === "vi" ? activeTourStop.viTitle : activeTourStop.enTitle
+  ).replace(/^\d{2}\s+/, "");
 
   const phaseButtonLabel = (phaseId: TradingActivityPhaseId): string => {
     if (phaseId === "market-make") return hudLabels.phaseMarketMake;
@@ -1127,28 +1283,28 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
         aria-label="Interactive 3D L3 Orderbook Liquidity Canyon"
       />
 
-      {/* Top-Left HUD: View Modes + Dynamic DOM-Mutating Status Pill (Zero per Rule 11) */}
+      {/* Top-Left HUD: View Modes + Dynamic DOM-Mutating Status Pill + Active Tour Waypoint Pill */}
       <div className="stage-hud-top-left">
         <div className="stage-mode-group" role="group" aria-label="3D View Modes">
           <button
             type="button"
-            className={`hud-btn mono ${cameraPreset === "CANYON" ? "active" : ""}`}
-            onClick={() => onChangeCameraPreset?.("CANYON")}
+            className={`hud-btn mono ${!tourActive && cameraPreset === "CANYON" ? "active" : ""}`}
+            onClick={() => handlePresetButtonClick("CANYON")}
           >
             {hudLabels.modeOverview}
           </button>
           <button
             type="button"
-            className={`hud-btn mono ${cameraPreset === "XRAY" ? "active" : ""}`}
-            onClick={() => onChangeCameraPreset?.("XRAY")}
+            className={`hud-btn mono ${!tourActive && cameraPreset === "XRAY" ? "active" : ""}`}
+            onClick={() => handlePresetButtonClick("XRAY")}
             data-testid="btn-iceberg-xray"
           >
             {hudLabels.modeXray}
           </button>
           <button
             type="button"
-            className={`hud-btn mono ${cameraPreset === "PIPELINE" ? "active" : ""}`}
-            onClick={() => onChangeCameraPreset?.("PIPELINE")}
+            className={`hud-btn mono ${!tourActive && cameraPreset === "PIPELINE" ? "active" : ""}`}
+            onClick={() => handlePresetButtonClick("PIPELINE")}
           >
             {hudLabels.modeFpga}
           </button>
@@ -1160,19 +1316,101 @@ const LiquidityCanyon3D: React.FC<LiquidityCanyon3DProps> = ({
         >
           {activeLightLabel} · {activeModeLabel} · {activeLuldLabel}
         </span>
+
+        {tourActive && (
+          <div className="hud-tour-pill mono" data-testid="hud-tour-pill" role="status">
+            <span className="hud-tour-badge">
+              {String(tourStopIndex + 1).padStart(2, "0")}/{String(KESTREL_GUIDED_TOUR_STOPS.length).padStart(2, "0")}
+            </span>
+            <span className="hud-tour-title">{activeTourTitle}</span>
+            <div className="hud-tour-pips" role="group" aria-label="Guided tour stops">
+              {KESTREL_GUIDED_TOUR_STOPS.map((stop) => (
+                <button
+                  key={stop.id}
+                  type="button"
+                  className={`hud-tour-pip ${stop.index === tourStopIndex ? "active" : ""}`}
+                  onClick={() => handleJumpTourStop(stop.index)}
+                  aria-label={locale === "vi" ? stop.viTitle : stop.enTitle}
+                  aria-pressed={stop.index === tourStopIndex}
+                >
+                  {stop.index + 1}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Top-Right HUD: Unified ClientPerfTelemetryGuard Pill + Lighting + Zoom Controls */}
+      {/* Top-Right HUD: Tour + Procedural Audio Foley + Lighting + Zoom + Unified FPS Telemetry */}
       <div className="stage-hud-top-right">
-        <button
-          type="button"
-          className={`hud-btn mono lighting-toggle-btn ${isDaylight ? "active" : ""}`}
-          onClick={onToggleLighting}
-          aria-label="Daylight Noon Cleanroom Lighting Toggle"
-          data-testid="btn-lighting-toggle"
-        >
-          {isDaylight ? hudLabels.lightAurora : hudLabels.lightDaylight}
-        </button>
+        <div className="stage-utility-cluster" role="group" aria-label="Tour, Audio and Lighting">
+          <button
+            type="button"
+            className={`hud-btn mono hud-tour-btn ${tourActive ? "active" : ""}`}
+            onClick={handleToggleTour}
+            aria-pressed={tourActive}
+            data-testid="btn-guided-tour"
+          >
+            <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+              <path
+                d="M2.5 11.5c2.2-4.6 4.8-7 6.8-7 1.6 0 1.8 2.8 4.2 2.8M11.2 5l2.3 2.3-2.3 2.3"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>
+              {tourActive
+                ? `${hudLabels.tourLabel} ${tourStopIndex + 1}/4`
+                : hudLabels.tourLabel}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className={`hud-btn mono hud-sound-btn ${soundEnabled ? "active" : ""}`}
+            onClick={handleToggleSound}
+            aria-pressed={soundEnabled}
+            data-testid="btn-audio-foley"
+          >
+            {soundEnabled ? (
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                <path
+                  d="M2.5 6.2h2.6l3.2-2.7v9L5.1 9.8H2.5V6.2Zm8.1-.6a3.4 3.4 0 0 1 0 4.8m1.9-6.6a5.8 5.8 0 0 1 0 8.4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.45"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                <path
+                  d="M2.5 6.2h2.6l3.2-2.7v9L5.1 9.8H2.5V6.2Zm8.3-.2 3.2 4m0-4-3.2 4"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.45"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
+            <span>{soundEnabled ? hudLabels.soundOn : hudLabels.soundOff}</span>
+          </button>
+
+          <button
+            type="button"
+            className={`hud-btn mono lighting-toggle-btn ${isDaylight ? "active" : ""}`}
+            onClick={onToggleLighting}
+            aria-label="Daylight Noon Cleanroom Lighting Toggle"
+            data-testid="btn-lighting-toggle"
+          >
+            {isDaylight ? hudLabels.lightAurora : hudLabels.lightDaylight}
+          </button>
+        </div>
 
         <div className="hud-zoom-cluster" role="group" aria-label="3D Camera Zoom Controls">
           <button
